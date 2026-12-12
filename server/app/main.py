@@ -204,6 +204,10 @@ def init_db() -> None:
         if "max_buyout" not in price_cols:
             conn.execute("ALTER TABLE prices ADD COLUMN max_buyout INTEGER")
         conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('hash_salt', ?)", (secrets.token_hex(16),))
+        # Before 2026-12, a block page from Wowhead counted as "item not found", which waits a week.
+        # Give those items one fresh try.
+        if conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('item_info_retry_1', '1')").rowcount:
+            conn.execute("UPDATE items SET info_at = NULL WHERE info_ok = 0")
 
 
 init_db()
@@ -727,10 +731,15 @@ def _http_get(url: str, limit: int) -> bytes:
 
 
 def parse_item_info(xml: str) -> dict | None:
-    """Reads what the market page needs from Wowhead's item XML. None if the item isn't known.
+    """Reads what the market page needs from Wowhead's item XML. None if Wowhead says it doesn't
+    know the item; ValueError for anything else, like a block page, so the item is tried again.
     Plain regular expressions on purpose: nothing in the response gets interpreted."""
+    if "<wowhead>" not in xml:
+        raise ValueError("not Wowhead item data: " + " ".join(xml[:120].split()))
     if "<item " not in xml:
-        return None
+        if "<error>" in xml:
+            return None
+        raise ValueError("Wowhead item data without an item")
 
     def find(pattern: str):
         m = re.search(pattern, xml, re.S)
@@ -792,17 +801,24 @@ def fetch_item_info(limit: int = 50) -> int:
             "SELECT DISTINCT p.item_id FROM prices p LEFT JOIN items i ON i.item_id = p.item_id "
             "WHERE i.item_id IS NULL OR i.info_at IS NULL OR (i.info_ok = 0 AND i.info_at < ?) LIMIT ?",
             (now - 7 * 86400, limit))]
+    found = unknown = failed = 0
+    last_error = ""
     for n, item_id in enumerate(todo):
         if n:
             time.sleep(ITEM_INFO_DELAY)
         try:
             xml = _http_get(ITEM_INFO_URL.format(id=item_id), 2_000_000).decode("utf-8", "replace")
+            info = parse_item_info(xml)
         except _Backoff:
             raise
         except Exception as e:
-            print(f"Item info for {item_id} failed: {e}", flush=True)
+            failed += 1
+            last_error = f"{type(e).__name__}: {e}"
             continue
-        info = parse_item_info(xml)
+        if info:
+            found += 1
+        else:
+            unknown += 1
         if info and info["icon"]:
             download_icon(info["icon"])
         now = int(time.time())
@@ -825,6 +841,10 @@ def fetch_item_info(limit: int = 50) -> int:
                  info["item_level"], info["vendor_price"], now, item_id))
     if todo:
         _info_version += 1
+        print(f"Item info: {found} found, {unknown} not on Wowhead, {failed} failed"
+              + (f" (last error: {last_error})" if failed else ""), flush=True)
+    if todo and failed == len(todo):
+        raise _Backoff(f"every lookup failed; last error: {last_error}")
     return len(todo)
 
 
@@ -836,7 +856,7 @@ def _item_info_loop() -> None:
             if fetch_item_info():
                 wait = 1
         except _Backoff as e:
-            print(f"Item info: Wowhead asked us to slow down ({e}); waiting 15 minutes", flush=True)
+            print(f"Item info paused for 15 minutes: {e}", flush=True)
             wait = 900
         except Exception as e:
             print(f"Item info failed: {e}", flush=True)
