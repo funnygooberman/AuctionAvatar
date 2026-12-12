@@ -1,0 +1,7 @@
+{
+  "wow_dir": "C:\\Program Files (x86)\\World of Warcraft\\_classic_era_",
+  "server_url": "https://prices.example.com",
+  "api_key": "",
+  "download_interval_seconds": 300,
+  "check_interval_seconds": 10
+}

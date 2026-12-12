@@ -1,0 +1,30 @@
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      # Comma-separated list of keys allowed to upload scans. Set in .env.
+      UPLOAD_API_KEYS: ${UPLOAD_API_KEYS}
+      MAX_AGE_DAYS: ${MAX_AGE_DAYS:-14}
+    volumes:
+      - ./data:/data
+    expose:
+      - "8000"
+
+  # Caddy gets a free HTTPS certificate automatically for your domain.
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - api
+
+volumes:
+  caddy_data:

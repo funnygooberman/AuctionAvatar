@@ -1,0 +1,8 @@
+server/.env
+server/data/
+companion/config.json
+companion/state.json
+__pycache__/
+dist/
+build/
+*.spec
