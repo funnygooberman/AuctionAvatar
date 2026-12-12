@@ -130,8 +130,11 @@ The download buttons stay greyed out until the files are there.
     after that contain the new key.
 - **Your own keys** (`UPLOAD_API_KEYS`) skip the rate limit. Never give them out.
 
-Prices are stored per **ruleset and faction** (for example `US PvE-Horde`). Items not seen in any scan for `MAX_AGE_DAYS`
-(default 14) are left out of downloads and the website, and an hourly cleanup deletes them from the database.
+Prices are stored per **ruleset and faction** (for example `US PvE-Horde`). A Full Scan is a snapshot of the whole
+Auction House, so each new scan replaces that ruleset's prices: items it didn't see (sold or expired) are removed
+from the website and downloads straight away. A scan that arrives after a newer one for the same ruleset is
+counted but doesn't change prices. On rulesets nobody scans anymore, prices older than `MAX_AGE_DAYS` (default 14)
+are hidden, and an hourly cleanup deletes them from the database.
 Item names are kept, so an item that comes back shows its name straight away.
 
 ## Usage dashboard

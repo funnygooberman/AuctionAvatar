@@ -14,7 +14,8 @@ GET  /admin/             usage dashboard (HTTP Basic auth, ADMIN_PASSWORD)
 GET  /admin/api/summary  dashboard data
 GET  /health
 
-Every hour, prices not seen in a scan for MAX_AGE_DAYS are deleted.
+Each new full scan replaces its ruleset's prices: items it didn't see are removed.
+Every hour, prices not seen in a scan for MAX_AGE_DAYS are deleted (rulesets nobody scans anymore).
 """
 
 import gzip
@@ -350,21 +351,36 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
     names = parse_names(scan.names) if scan.names else []
     uploader = "trusted" if trusted else ip_hash(ip)
     install_id = x_install_id if INSTALL_ID_RE.match(x_install_id) else None
+    removed = 0
     with _write_lock, closing(connect()) as conn, conn:
-        conn.executemany(
-            """
-            INSERT INTO prices (realm_key, item_id, min_buyout, quantity, seen_at, median_buyout, max_buyout)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (realm_key, item_id) DO UPDATE SET
-                min_buyout    = excluded.min_buyout,
-                quantity      = excluded.quantity,
-                seen_at       = excluded.seen_at,
-                median_buyout = excluded.median_buyout,
-                max_buyout    = excluded.max_buyout
-            WHERE excluded.seen_at >= prices.seen_at
-            """,
-            rows,
-        )
+        # A full scan is a snapshot of the whole Auction House. Only the newest scan for a ruleset
+        # sets its prices: anything it didn't see has sold or expired, so it's removed. An older scan
+        # that arrives late is recorded but doesn't touch prices (it would bring back sold items).
+        newest = conn.execute("SELECT MAX(scanned_at) FROM scans WHERE realm_key = ?",
+                              (scan.realm_key,)).fetchone()[0]
+        current = newest is None or scan.scanned_at >= newest
+        if current:
+            conn.executemany(
+                """
+                INSERT INTO prices (realm_key, item_id, min_buyout, quantity, seen_at, median_buyout, max_buyout)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (realm_key, item_id) DO UPDATE SET
+                    min_buyout    = excluded.min_buyout,
+                    quantity      = excluded.quantity,
+                    seen_at       = excluded.seen_at,
+                    median_buyout = excluded.median_buyout,
+                    max_buyout    = excluded.max_buyout
+                WHERE excluded.seen_at >= prices.seen_at
+                """,
+                rows,
+            )
+            conn.execute("CREATE TEMP TABLE IF NOT EXISTS scan_items (item_id INTEGER PRIMARY KEY)")
+            conn.execute("DELETE FROM scan_items")
+            conn.executemany("INSERT OR IGNORE INTO scan_items VALUES (?)", [(r[1],) for r in rows])
+            removed = conn.execute(
+                "DELETE FROM prices WHERE realm_key = ? AND item_id NOT IN (SELECT item_id FROM scan_items)",
+                (scan.realm_key,),
+            ).rowcount
         if names:
             conn.executemany(
                 "INSERT INTO items (item_id, name, quality, updated_at) VALUES (?, ?, ?, ?) "
@@ -379,7 +395,7 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
         ).lastrowid
     # Rebuild the price list in the background, so it's ready before players' apps ask for it.
     threading.Thread(target=refresh_prices, args=(version,), daemon=True).start()
-    return {"ok": True, "items": len(rows)}
+    return {"ok": True, "items": len(rows), "removed": removed, "current": current}
 
 
 def cleanup_old_prices() -> int:
