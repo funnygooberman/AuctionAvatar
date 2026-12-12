@@ -348,12 +348,9 @@
     </ol>
 
     <ol class="steps" data-panel="mac" hidden>
-      <li>Unzip the download and move the <code>AuctionAvatar</code> folder into your home folder.</li>
-      <li>The app isn't signed by Apple, so macOS blocks it at first. The first time, run this in Terminal:
-        <pre><code>cd ~/AuctionAvatar
-xattr -dr com.apple.quarantine .
-./AuctionAvatar</code></pre>
-        <span class="hint">The Auction Avatar window opens; keep it open while you play. It installs the addon into WoW, and if it can't find WoW, click Choose and pick your World of Warcraft folder. After this first time, you can double-click <code>AuctionAvatar</code> in Finder instead. A Terminal window opens alongside it; leave that open too.</span></li>
+      <li>Unzip the download and move the <code>AuctionAvatar</code> folder into your Applications or home folder. Keep the app inside that folder: its settings file is next to it.</li>
+      <li>Open the folder and double-click <code>AuctionAvatar</code>. The app isn't signed by Apple, so the first time macOS says it can't check it: click Done, then open System Settings › Privacy &amp; Security, scroll down, and click Open Anyway.
+        <span class="hint">The Auction Avatar window opens; keep it open while you play. It installs the addon into WoW, and if it can't find WoW, click Choose and pick your World of Warcraft folder. If Open Anyway doesn't appear, run <code>xattr -dr com.apple.quarantine ~/AuctionAvatar</code> in Terminal (with your folder's location), then open the app again.</span></li>
       <li>Start WoW, or restart it if it was open. Hover over an item to see its price.</li>
     </ol>
 

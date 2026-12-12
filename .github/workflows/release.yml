@@ -85,22 +85,51 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyinstaller certifi
-      # certifi: the bundled Python has no access to macOS's trusted certificates without it
-      - run: pyinstaller --onefile --target-arch ${{ matrix.arch }} --collect-data certifi --name AuctionAvatar companion/auction_avatar.py
+      # certifi: the bundled Python has no access to macOS's trusted certificates without it.
+      # --windowed builds AuctionAvatar.app; PyInstaller signs it ad hoc (Apple Silicon requires a signature).
+      - run: >
+          pyinstaller --windowed --target-arch ${{ matrix.arch }} --collect-data certifi
+          --osx-bundle-identifier com.auctionavatar.companion --name AuctionAvatar companion/auction_avatar.py
       - name: Check HTTPS and the window toolkit work in the packaged app
         run: |
-          ./dist/AuctionAvatar --self-test self-test.txt
+          ./dist/AuctionAvatar.app/Contents/MacOS/AuctionAvatar --self-test self-test.txt
+          cat self-test.txt
           grep -q "^https: ok (certifi)" self-test.txt
           grep -q "^tcl: [0-9]" self-test.txt
-      - name: Check architecture
-        run: file dist/AuctionAvatar | grep ${{ matrix.arch }}
+      - name: Check architecture and signature
+        run: |
+          file dist/AuctionAvatar.app/Contents/MacOS/AuctionAvatar | grep ${{ matrix.arch }}
+          codesign --verify --deep --verbose=2 dist/AuctionAvatar.app
       - name: Zip
         run: |
           mkdir -p pkg/AuctionAvatar/addon
-          cp dist/AuctionAvatar companion/README.txt pkg/AuctionAvatar/
+          ditto dist/AuctionAvatar.app pkg/AuctionAvatar/AuctionAvatar.app
+          cp companion/README.txt pkg/AuctionAvatar/
           cp -R addon/AuctionAvatar pkg/AuctionAvatar/addon/
-          chmod +x pkg/AuctionAvatar/AuctionAvatar
-          cd pkg && zip -r -X ../AuctionAvatar-macOS-${{ matrix.arch }}.zip AuctionAvatar
+          # -y stores the app's symlinks as links; copies of them would break its signature
+          cd pkg && zip -r -y -X ../AuctionAvatar-macOS-${{ matrix.arch }}.zip AuctionAvatar
+      - name: Check the app still works after the website and the updater unzip it
+        run: |
+          pip install fastapi httpx
+          # The website rewrites the zip (adding config.json): fetch it through the real server code.
+          mkdir -p srv/downloads && cp AuctionAvatar-macOS-${{ matrix.arch }}.zip srv/downloads/
+          platform=$([ "${{ matrix.arch }}" = arm64 ] && echo mac || echo mac-intel)
+          DB_PATH=srv/t.db DOWNLOADS_DIR=srv/downloads PUBLIC_URL=https://example.com python -c "
+          import sys; sys.path.insert(0, 'server')
+          from fastapi.testclient import TestClient; from app.main import app
+          r = TestClient(app).get('/download/$platform'); r.raise_for_status()
+          open('served.zip', 'wb').write(r.content)"
+          # Finder's way (ditto), and the companion's own updater (extract_zip)
+          ditto -x -k served.zip finder
+          python -c "
+          import importlib.util as u; s = u.spec_from_file_location('c', 'companion/auction_avatar.py')
+          m = u.module_from_spec(s); s.loader.exec_module(m); m.extract_zip('served.zip', 'updater')"
+          for d in finder updater; do
+            codesign --verify --deep --verbose=2 $d/AuctionAvatar/AuctionAvatar.app
+            test -f $d/AuctionAvatar/config.json
+            $d/AuctionAvatar/AuctionAvatar.app/Contents/MacOS/AuctionAvatar --self-test $d.txt
+            grep -q "^tcl: [0-9]" $d.txt
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}

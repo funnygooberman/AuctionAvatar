@@ -7,14 +7,15 @@ Windows
   2. Start WoW (or restart it if it was already open).
 
 Mac
-  1. macOS blocks apps that aren't from the App Store or signed by Apple. To allow it,
-     the first time, open Terminal in this folder and run:
+  1. Keep the app in this folder: its settings (config.json) are next to it. Move the
+     whole folder if you like, for example into Applications.
+  2. Double-click AuctionAvatar. The app isn't signed by Apple, so the first time macOS
+     says it can't check it: click Done, then open System Settings > Privacy & Security,
+     scroll down, and click "Open Anyway". A window opens; leave it open while you play.
+     If "Open Anyway" doesn't appear, open Terminal in this folder and run:
          xattr -dr com.apple.quarantine .
-         ./AuctionAvatar
-     A window opens; leave it open while you play. After the first time you can
-     double-click AuctionAvatar in Finder instead. A Terminal window opens alongside it;
-     leave that open too.
-  2. Start WoW (or restart it if it was already open).
+     then double-click AuctionAvatar again.
+  3. Start WoW (or restart it if it was already open).
 
 The window shows what the app is doing: your WoW folder, when prices were last
 downloaded, and your last uploaded scan. When it says new prices were downloaded,

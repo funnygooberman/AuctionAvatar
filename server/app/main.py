@@ -34,7 +34,7 @@ import zipfile
 from collections import deque
 from contextlib import closing
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -259,10 +259,42 @@ def companion_config(request: Request):
                         headers={"Content-Disposition": 'attachment; filename="config.json"'})
 
 
+SAFE_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-]+(:\d+)?(/[A-Za-z0-9._\-/]*)?$")
+
+
+def mac_migration_script(server_url: str, platform: str) -> bytes:
+    """Sent to Mac companions from before the .app (v1.0.9 and older) in place of the app. Their
+    updater only knows how to replace a single program file; it puts this script there and runs
+    it. The script downloads the new .app, puts it next to config.json and opens it."""
+    url = f"{server_url}/download/{platform}?update=1&format=app"
+    if not SAFE_URL_RE.match(server_url):
+        raise HTTPException(status_code=500, detail="Server address isn't usable in the update script")
+    return f"""#!/bin/sh
+# Auction Avatar: moves this install to the new Mac app (AuctionAvatar.app).
+DIR="$(cd "$(dirname "$0")" && pwd)"
+TMP="$(mktemp -d)"
+echo "Installing the new Auction Avatar app..."
+if curl -fsSL '{url}' -o "$TMP/update.zip" && ditto -x -k "$TMP/update.zip" "$TMP/x" \\
+   && [ -d "$TMP/x/AuctionAvatar/AuctionAvatar.app" ]; then
+  rm -rf "$DIR/AuctionAvatar.app"
+  ditto "$TMP/x/AuctionAvatar/AuctionAvatar.app" "$DIR/AuctionAvatar.app"
+  rm -rf "$TMP"
+  rm -f "$0"
+  open "$DIR/AuctionAvatar.app"
+  echo "Done. Auction Avatar is now an app: from now on, open AuctionAvatar in this folder."
+  echo "You can close this window."
+else
+  rm -rf "$TMP"
+  echo "Couldn't install the new app. Download Auction Avatar again from {server_url}"
+fi
+""".encode("utf-8")
+
+
 @app.get("/download/{platform}", include_in_schema=False)
-def download_bundle(platform: str, request: Request, update: int = 0):
+def download_bundle(platform: str, request: Request, update: int = 0, fmt: str = Query("", alias="format")):
     """Serves the platform bundle with a ready-to-use config.json added inside it.
-    ?update=1 is the companion updating itself; those aren't counted as website downloads."""
+    ?update=1 is the companion updating itself; those aren't counted as website downloads.
+    Mac updates without ?format=app come from apps older than the .app; see mac_migration_script."""
     name = BUNDLES.get(platform)
     if not name:
         raise HTTPException(status_code=404, detail="Unknown platform")
@@ -270,30 +302,42 @@ def download_bundle(platform: str, request: Request, update: int = 0):
     if not os.path.isfile(src):
         raise HTTPException(status_code=404, detail="Not available yet")
 
-    config_bytes = json.dumps(build_config(request), indent=2).encode("utf-8")
+    config = build_config(request)
+    config_bytes = json.dumps(config, indent=2).encode("utf-8")
+    legacy = bool(update) and platform.startswith("mac") and fmt != "app"
     cache_key = (os.path.getmtime(src), config_bytes)
-    cached = _bundle_cache.get(platform)
+    cached = _bundle_cache.get((platform, legacy))
     if not cached or cached[0] != cache_key:
         buf = io.BytesIO()
         with zipfile.ZipFile(src) as zin, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
             root = "AuctionAvatar"
+            has_app = False
             for info in zin.infolist():
                 path = info.filename.replace("\\", "/")
                 if path.endswith("/config.json") or path == "config.json":
                     continue
                 if "/" in path:
                     root = path.split("/", 1)[0]
+                if legacy and "/AuctionAvatar.app/" in path + "/":
+                    has_app = True
+                    continue  # the old updater can't install it; the script below fetches it
                 info.filename = path
-                zout.writestr(info, zin.read(info))  # keeps permissions (macOS executable bit)
-            cfg = zipfile.ZipInfo(f"{root}/config.json", date_time=time.localtime()[:6])
-            cfg.compress_type = zipfile.ZIP_DEFLATED
-            # A regular file with rw-r--r--, written as Unix like the rest of the zip. Without the
-            # file-type bits (S_IFREG), macOS's Archive Utility can refuse to unzip it.
-            cfg.create_system = 3
-            cfg.external_attr = (stat.S_IFREG | 0o644) << 16
-            zout.writestr(cfg, config_bytes)
-        _bundle_cache[platform] = (cache_key, buf.getvalue())
-        cached = _bundle_cache[platform]
+                zout.writestr(info, zin.read(info))  # keeps permissions and symlinks (a .app needs both)
+
+            def add(path: str, data: bytes, mode: int) -> None:
+                # Regular files, written as Unix like the rest of the zip. Without the file-type
+                # bits (S_IFREG), macOS's Archive Utility can refuse to unzip them.
+                entry = zipfile.ZipInfo(path, date_time=time.localtime()[:6])
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.create_system = 3
+                entry.external_attr = (stat.S_IFREG | mode) << 16
+                zout.writestr(entry, data)
+
+            add(f"{root}/config.json", config_bytes, 0o644)
+            if legacy and has_app:
+                add(f"{root}/AuctionAvatar", mac_migration_script(config["server_url"], platform), 0o755)
+        _bundle_cache[(platform, legacy)] = (cache_key, buf.getvalue())
+        cached = _bundle_cache[(platform, legacy)]
 
     if update:
         return Response(cached[1], media_type="application/zip",

@@ -25,6 +25,7 @@ import platform
 import queue
 import re
 import shutil
+import stat
 import ssl
 import subprocess
 import sys
@@ -44,7 +45,21 @@ try:
 except ImportError:  # no Tk: run in the terminal
     tk = None
 
-BASE_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+
+
+def _find_mac_app():
+    """The .app bundle this runs from (…/AuctionAvatar.app/Contents/MacOS/AuctionAvatar), or None."""
+    if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+        return None
+    macos_dir = os.path.dirname(os.path.abspath(sys.executable))
+    app = os.path.dirname(os.path.dirname(macos_dir))
+    return app if os.path.basename(macos_dir) == "MacOS" and app.endswith(".app") else None
+
+
+MAC_APP = _find_mac_app()
+# The folder with config.json, state.json and the bundled addon: next to the exe, or next to the .app.
+BASE_DIR = os.path.dirname(MAC_APP) if MAC_APP else os.path.dirname(
+    os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 STATE_PATH = os.path.join(BASE_DIR, "state.json")
 LOG_PATH = os.path.join(BASE_DIR, "AuctionAvatar.log")
@@ -412,9 +427,43 @@ def parse_version(v):
     return tuple(int(x) for x in m.groups()) if m else None
 
 
+def extract_zip(zip_path: str, dest: str) -> None:
+    """Unzips like macOS does: keeps symlinks and file permissions, which a .app needs (its code
+    signature breaks without them). zipfile.extractall does neither. Refuses paths and links that
+    would land outside dest."""
+    os.makedirs(dest, exist_ok=True)
+    dest_real = os.path.realpath(dest)
+
+    def inside(path: str) -> bool:
+        real = os.path.realpath(path)
+        return real == dest_real or real.startswith(dest_real + os.sep)
+
+    with zipfile.ZipFile(zip_path) as z:
+        for info in z.infolist():
+            if not inside(os.path.join(dest, info.filename)):
+                raise ValueError(f"unsafe path in update: {info.filename}")
+        for info in z.infolist():
+            path = os.path.join(dest, info.filename)
+            mode = info.external_attr >> 16
+            if info.is_dir():
+                os.makedirs(path, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if stat.S_ISLNK(mode) and sys.platform != "win32":
+                target = z.read(info).decode("utf-8")
+                if os.path.isabs(target) or not inside(os.path.join(os.path.dirname(path), target)):
+                    raise ValueError(f"unsafe link in update: {info.filename}")
+                os.symlink(target, path)
+                continue
+            with z.open(info) as src, open(path, "wb") as out:
+                shutil.copyfileobj(src, out)
+            if mode & 0o777 and sys.platform != "win32":
+                os.chmod(path, mode & 0o777)
+
+
 def cleanup_after_update() -> None:
     """Removes leftovers from a previous update (the old app is kept until the new one starts)."""
-    for name in (EXE_NAME + ".old", ".update", ".update.zip"):
+    for name in (EXE_NAME + ".old", ".update", ".update.zip", "AuctionAvatar.app.old"):
         path = os.path.join(BASE_DIR, name)
         for _ in range(10):  # the old process may take a moment to exit
             try:
@@ -451,23 +500,21 @@ def check_for_update(server: str, manual: bool = False) -> None:
     status("update_note", f"Updating to {latest_tag}...")
     zip_path = os.path.join(BASE_DIR, ".update.zip")
     work = os.path.join(BASE_DIR, ".update")
-    exe = os.path.join(BASE_DIR, EXE_NAME)
-    old_exe = exe + ".old"
     try:
-        req = urllib.request.Request(f"{server}/download/{PLATFORM}?update=1",
-                                     headers={"User-Agent": f"AuctionAvatar-Companion/{APP_VERSION}"})
+        # format=app: this app can install a Mac .app. Older Mac apps can't, and the server sends
+        # them a script that does it instead (see the server's download_bundle).
+        url = f"{server}/download/{PLATFORM}?update=1" + ("&format=app" if MAC_APP else "")
+        req = urllib.request.Request(url, headers={"User-Agent": f"AuctionAvatar-Companion/{APP_VERSION}"})
         with urllib.request.urlopen(req, timeout=300, context=SSL_CONTEXT) as resp, open(zip_path, "wb") as f:
             shutil.copyfileobj(resp, f)
         if os.path.isdir(work):
             shutil.rmtree(work)
-        with zipfile.ZipFile(zip_path) as z:
-            for info in z.infolist():  # refuse paths that would land outside the work folder
-                target = os.path.realpath(os.path.join(work, info.filename))
-                if not target.startswith(os.path.realpath(work) + os.sep):
-                    raise ValueError(f"unsafe path in update: {info.filename}")
-            z.extractall(work)
+        extract_zip(zip_path, work)
 
-        root = next((d for d, _, files in os.walk(work) if EXE_NAME in files), None)
+        app_name = os.path.basename(MAC_APP) if MAC_APP else None
+        wanted = app_name or EXE_NAME
+        # The bundle's top folder: the one holding the app (a folder for a .app, a file otherwise).
+        root = next((d for d, dirs, files in os.walk(work) if wanted in (dirs if app_name else files)), None)
         if not root or not os.path.isdir(os.path.join(root, "addon", ADDON_NAME)):
             raise ValueError("the download doesn't look like an Auction Avatar bundle")
 
@@ -475,23 +522,14 @@ def check_for_update(server: str, manual: bool = False) -> None:
         addon_dst = os.path.join(BASE_DIR, "addon", ADDON_NAME)
         if os.path.isdir(addon_dst):
             shutil.rmtree(addon_dst)
-        shutil.copytree(os.path.join(root, "addon", ADDON_NAME), addon_dst)
+        shutil.copytree(os.path.join(root, "addon", ADDON_NAME), addon_dst, symlinks=True)
         if os.path.exists(os.path.join(root, "README.txt")):
             shutil.copy2(os.path.join(root, "README.txt"), os.path.join(BASE_DIR, "README.txt"))
 
-        new_exe = os.path.join(root, EXE_NAME)
-        if os.path.exists(old_exe):
-            os.remove(old_exe)
-        if sys.platform == "win32":
-            os.replace(exe, old_exe)  # Windows can rename a running program, not overwrite it
-            try:
-                shutil.move(new_exe, exe)
-            except Exception:
-                os.replace(old_exe, exe)
-                raise
+        if MAC_APP:
+            relaunch = install_mac_app(os.path.join(root, app_name))
         else:
-            os.chmod(new_exe, 0o755)
-            os.replace(new_exe, exe)
+            relaunch = install_exe(os.path.join(root, EXE_NAME))
     except Exception as e:
         log(f"Update failed: {e}. Trying again later.")
         status("update_note", None)
@@ -508,7 +546,45 @@ def check_for_update(server: str, manual: bool = False) -> None:
     except OSError:
         pass
     log(f"Updated to {latest_tag}. Restarting...")
-    restart(exe)
+    relaunch()
+
+
+def install_exe(new_exe: str):
+    """Puts a new single-file app in place of this one. Returns how to start it."""
+    exe = os.path.join(BASE_DIR, EXE_NAME)
+    old_exe = exe + ".old"
+    if os.path.exists(old_exe):
+        os.remove(old_exe)
+    if sys.platform == "win32":
+        os.replace(exe, old_exe)  # Windows can rename a running program, not overwrite it
+        try:
+            shutil.move(new_exe, exe)
+        except Exception:
+            os.replace(old_exe, exe)
+            raise
+    else:
+        os.chmod(new_exe, 0o755)
+        os.replace(new_exe, exe)
+    return lambda: restart(exe)
+
+
+def install_mac_app(new_app: str):
+    """Swaps this .app for the new one. macOS lets a running app's bundle be moved aside."""
+    old_app = MAC_APP + ".old"
+    if os.path.exists(old_app):
+        shutil.rmtree(old_app)
+    os.replace(MAC_APP, old_app)
+    try:
+        shutil.move(new_app, MAC_APP)
+    except Exception:
+        shutil.rmtree(MAC_APP, ignore_errors=True)
+        os.replace(old_app, MAC_APP)
+        raise
+
+    def relaunch():
+        subprocess.Popen(["open", "-n", MAC_APP])  # the old bundle is removed by the new app
+        os._exit(0)
+    return relaunch
 
 
 def restart(exe: str) -> None:
@@ -520,7 +596,70 @@ def restart(exe: str) -> None:
     if sys.platform == "win32":
         subprocess.Popen([exe], cwd=BASE_DIR, env=env)  # the new app opens its own window
         os._exit(0)
-    os.execve(exe, [exe], env)  # macOS: replace this process, keeping the Terminal window
+    os.execve(exe, [exe], env)  # a Mac app run from Terminal: replace this process
+
+
+# --------------------------------------------------------------------------- Mac: App Translocation
+
+RELAUNCH_MARKER = os.path.join(os.path.expanduser("~"), ".auctionavatar-relaunch")
+
+
+def translocated_original(path: str):
+    """For an app macOS is running from a hidden copy (App Translocation), the real location.
+    Uses Security.framework's SecTranslocateCreateOriginalPathForURL, as other Mac updaters do."""
+    import ctypes
+    cf = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    sec = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Security.framework/Security")
+    cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
+    cf.CFURLCreateFromFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool]
+    cf.CFURLGetFileSystemRepresentation.restype = ctypes.c_bool
+    cf.CFURLGetFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_char_p, ctypes.c_long]
+    cf.CFRelease.argtypes = [ctypes.c_void_p]
+    sec.SecTranslocateCreateOriginalPathForURL.restype = ctypes.c_void_p
+    sec.SecTranslocateCreateOriginalPathForURL.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    raw = path.encode("utf-8")
+    url = cf.CFURLCreateFromFileSystemRepresentation(None, raw, len(raw), True)
+    if not url:
+        return None
+    try:
+        original = sec.SecTranslocateCreateOriginalPathForURL(url, None)
+    finally:
+        cf.CFRelease(url)
+    if not original:
+        return None
+    try:
+        buf = ctypes.create_string_buffer(4096)
+        ok = cf.CFURLGetFileSystemRepresentation(original, True, buf, len(buf))
+    finally:
+        cf.CFRelease(original)
+    return buf.value.decode("utf-8") if ok else None
+
+
+def leave_translocation():
+    """A downloaded app opened for the first time runs from a hidden read-only copy, where it can't
+    see config.json or update itself. Clears the download quarantine from its real folder and opens
+    it from there. Returns an error message if that wasn't possible (or None if not translocated)."""
+    if not MAC_APP or "/AppTranslocation/" not in MAC_APP:
+        return None
+    try:  # if this just happened and we're still translocated, stop rather than loop
+        if time.time() - os.path.getmtime(RELAUNCH_MARKER) < 60:
+            raise RuntimeError("still running from a temporary copy after reopening")
+    except OSError:
+        pass
+    try:
+        original = translocated_original(MAC_APP)
+        if not original or not os.path.isdir(original):
+            raise RuntimeError("couldn't find where the app is")
+        subprocess.run(["xattr", "-dr", "com.apple.quarantine", os.path.dirname(original)],
+                       check=True, capture_output=True, timeout=60)
+        with open(RELAUNCH_MARKER, "w") as f:
+            f.write(original)
+        subprocess.Popen(["open", "-n", original])
+        os._exit(0)
+    except Exception as e:
+        return (f"macOS is running Auction Avatar from a temporary copy ({e}). In Terminal, run:\n"
+                f"  xattr -dr com.apple.quarantine <the AuctionAvatar folder>\n"
+                "then open the app again.")
 
 
 # --------------------------------------------------------------------------- App
@@ -701,8 +840,10 @@ class Companion:
 
 def load_config() -> dict:
     if not os.path.exists(CONFIG_PATH):
-        raise FatalError(f"Missing {CONFIG_PATH}.\n"
-                         f"Download Auction Avatar again from the website; the download includes it.")
+        keep = ("Keep AuctionAvatar in the AuctionAvatar folder it came in, next to config.json. "
+                if MAC_APP else "")
+        raise FatalError(f"Missing {CONFIG_PATH}.\n{keep}"
+                         f"Or download Auction Avatar again from the website; the download includes it.")
     try:
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             config = json.load(f)
@@ -733,6 +874,9 @@ def run_services(config: dict, stop: threading.Event, register=None) -> None:
 
 def run_console() -> None:
     try:
+        problem = leave_translocation()
+        if problem:
+            raise FatalError(problem)
         config = load_config()
         if not config.get("wow_dir"):
             found = detect_wow_dir()
@@ -892,6 +1036,11 @@ class AppWindow:
     # ---- worker
     def start(self) -> None:
         log(f"Auction Avatar {APP_VERSION} starting.")
+        problem = leave_translocation()  # exits and reopens the app if it fixed things
+        if problem:
+            self.fail(problem)
+            self.choose_btn.configure(state="disabled")
+            return
         try:
             self.config = load_config()
         except FatalError as e:
@@ -1075,6 +1224,11 @@ def main() -> None:
         self_test(None)
         return
     trim_log()
+    if MAC_APP and "/AppTranslocation/" not in MAC_APP:
+        try:
+            os.remove(RELAUNCH_MARKER)  # reopened from the real folder: done with it
+        except OSError:
+            pass
     if tk is None or "--console" in sys.argv:
         run_console()
         return

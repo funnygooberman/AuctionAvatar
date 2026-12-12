@@ -183,7 +183,7 @@ update.
 ## 3. Run the companion app (every user)
 
 Players download the zip for their system, unzip it, and run `AuctionAvatar.exe` on Windows or
-`AuctionAvatar` on Mac. It opens a small window (tkinter) showing its status, the WoW folder with
+`AuctionAvatar.app` on Mac. It opens a small window (tkinter) showing its status, the WoW folder with
 a button to change it, the last price download and upload, and a log. The log is also written to
 `AuctionAvatar.log` next to the app. On start, the app:
 1. finds the WoW folder, preferring `_forever_`, or asks the player to choose it;
@@ -217,8 +217,15 @@ To run from source instead: `python companion/auction_avatar.py`, with `config.j
 script. It needs Python 3.9 or newer, standard library only (with tkinter for the window). Add
 `--console` to run without the window.
 
-The apps aren't code-signed. Windows SmartScreen shows a warning, and on Mac players run
-`xattr -dr com.apple.quarantine .` in the app's folder once. The website explains both.
+The apps aren't code-signed. Windows SmartScreen shows a warning. On Mac, players allow the app
+once under System Settings › Privacy & Security › Open Anyway; the website explains both. The
+first time a downloaded Mac app opens, macOS runs it from a hidden read-only copy (App
+Translocation), where it can't find `config.json` or update itself. The app detects this, clears
+the download quarantine from its folder, and reopens itself from there.
+
+Mac apps from before the `.app` (v1.0.9 and older) can't install one by themselves. When they
+ask for an update, the server sends them a small script in place of the app, which downloads
+`AuctionAvatar.app` next to `config.json` and opens it.
 
 ## Limitations
 
