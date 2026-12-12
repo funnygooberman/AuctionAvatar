@@ -82,6 +82,8 @@ BUNDLES = {
 app = FastAPI(title="Auction Avatar")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.mount("/downloads", StaticFiles(directory=DOWNLOADS_DIR, check_dir=False), name="downloads")
+ASSETS_DIR = os.path.join(STATIC_DIR, "assets")  # favicons and the app screenshot
+app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
 
 _write_lock = threading.Lock()
 _cache: dict = {}            # the built price list: version, body, gzip
@@ -246,6 +248,18 @@ def health():
 @app.get("/", include_in_schema=False)
 def index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    # Browsers ask for this path on their own, so it's served here too, not only under /assets.
+    return FileResponse(os.path.join(ASSETS_DIR, "favicon.ico"), headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+def apple_touch_icon():
+    return FileResponse(os.path.join(ASSETS_DIR, "apple-touch-icon.png"),
+                        headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/prices", include_in_schema=False)

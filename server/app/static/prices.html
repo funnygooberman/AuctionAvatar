@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Prices · Auction Avatar</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root {
     --bg: #ffffff;
@@ -62,10 +65,7 @@
   }
   nav .container { display: flex; align-items: center; justify-content: space-between; height: 60px; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; text-decoration: none; }
-  .logo {
-    width: 26px; height: 26px; border-radius: 7px; background: var(--accent);
-    display: grid; place-items: center; color: var(--accent-text);
-  }
+  .logo-img { display: block; width: 28px; height: 28px; }
   .nav-links { display: flex; gap: 24px; font-size: 14px; }
   .nav-links a { color: var(--muted); text-decoration: none; }
   .nav-links a:hover, .nav-links a[aria-current="page"] { color: var(--text); }
@@ -152,9 +152,7 @@
 <nav>
   <div class="container">
     <a class="brand" href="/">
-      <span class="logo" aria-hidden="true">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
-      </span>
+      <img class="logo-img" src="/assets/favicon.svg" width="28" height="28" alt="">
       Auction Avatar
     </a>
     <div class="nav-links">

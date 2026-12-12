@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Auction Avatar</title>
+<meta name="description" content="A free WoW addon that shows Auction House prices in every item tooltip, kept up to date by scans shared between players.">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root {
     --bg: #ffffff;
@@ -15,6 +19,7 @@
     --accent: #4f46e5;
     --accent-hover: #4338ca;
     --accent-text: #ffffff;
+    --accent-soft: #eef2ff;
     --code-bg: #f4f4f5;
     --ok: #16a34a;
     --warn: #d97706;
@@ -22,6 +27,7 @@
     --horde: #dc2626;
     --alliance: #2563eb;
     --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06);
+    --shadow-lg: 0 2px 6px rgba(0,0,0,.05), 0 24px 60px rgba(30,27,75,.16);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -33,17 +39,19 @@
       --accent: #818cf8;
       --accent-hover: #a5b4fc;
       --accent-text: #0b0b0f;
+      --accent-soft: #1b1a3a;
       --code-bg: #1c1c20;
       --old: #52525b;
       --horde: #f87171;
       --alliance: #60a5fa;
       --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px rgba(0,0,0,.4);
+      --shadow-lg: 0 2px 6px rgba(0,0,0,.5), 0 30px 70px rgba(0,0,0,.6);
     }
   }
 
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  html { scroll-behavior: smooth; }
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
   body {
     margin: 0;
     font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -52,7 +60,7 @@
     -webkit-font-smoothing: antialiased;
   }
   a { color: inherit; }
-  .container { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+  .container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
   code {
     font: 0.86em/1.5 ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
     background: var(--code-bg); border-radius: 5px; padding: 2px 6px; word-break: break-word;
@@ -68,34 +76,45 @@
   }
   nav .container { display: flex; align-items: center; justify-content: space-between; height: 60px; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; text-decoration: none; }
-  .logo {
-    width: 26px; height: 26px; border-radius: 7px; background: var(--accent);
-    display: grid; place-items: center; color: var(--accent-text);
-  }
-  .nav-links { display: flex; gap: 24px; font-size: 14px; }
+  .brand img { display: block; width: 28px; height: 28px; }
+  .nav-links { display: flex; align-items: center; gap: 24px; font-size: 14px; }
   .nav-links a { color: var(--muted); text-decoration: none; }
   .nav-links a:hover { color: var(--text); }
+  .nav-links .btn { color: var(--accent-text); }
 
   /* Hero */
-  .hero { padding: 88px 0 72px; }
-  .hero .container { display: grid; grid-template-columns: 1.15fr 1fr; gap: 56px; align-items: center; }
+  .hero {
+    padding: 96px 0 80px; position: relative; overflow: hidden;
+    background:
+      radial-gradient(60% 70% at 85% 10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+      radial-gradient(50% 60% at 0% 100%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%);
+  }
+  .hero .container { display: grid; grid-template-columns: 1.1fr 1fr; gap: 56px; align-items: center; }
   .pill {
     display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted);
     border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px 4px 10px; margin-bottom: 20px;
+    background: var(--bg);
   }
-  .pill .live { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
-  h1 { font-size: clamp(36px, 5vw, 54px); line-height: 1.05; letter-spacing: -0.035em; margin: 0 0 18px; font-weight: 700; }
-  .lead { font-size: 18px; color: var(--muted); margin: 0 0 32px; max-width: 480px; }
+  .pill .live { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+  h1 { font-size: clamp(38px, 5.4vw, 58px); line-height: 1.04; letter-spacing: -0.035em; margin: 0 0 18px; font-weight: 720; }
+  h1 .accent {
+    background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #c026d3));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .lead { font-size: 18px; color: var(--muted); margin: 0 0 32px; max-width: 490px; }
   .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+  .stats { display: flex; gap: 28px; flex-wrap: wrap; margin-top: 36px; }
+  .stat b { display: block; font-size: 22px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 13px; color: var(--muted); }
 
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-    height: 42px; padding: 0 18px; border-radius: 9px; font-weight: 550; font-size: 14px;
+    height: 44px; padding: 0 20px; border-radius: 10px; font-weight: 580; font-size: 14px;
     text-decoration: none; border: 1px solid transparent; cursor: pointer; white-space: nowrap;
-    transition: background .15s, border-color .15s, color .15s;
+    transition: background .15s, border-color .15s, color .15s, transform .15s;
   }
-  .btn-primary { background: var(--accent); color: var(--accent-text); }
-  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary { background: var(--accent); color: var(--accent-text); box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .btn-primary:hover { background: var(--accent-hover); transform: translateY(-1px); }
   .btn-ghost { border-color: var(--border); color: var(--text); background: var(--bg); }
   .btn-ghost:hover { background: var(--surface); }
   .btn-sm { height: 34px; padding: 0 14px; font-size: 13px; }
@@ -103,11 +122,11 @@
 
   /* In-game tooltip preview */
   .preview {
-    position: relative; border-radius: 16px; padding: 48px 32px;
+    position: relative; border-radius: 18px; padding: 56px 32px;
     background:
       radial-gradient(120% 80% at 80% 0%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%),
       var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border); box-shadow: var(--shadow);
     display: grid; place-items: center;
   }
   .wow-tip {
@@ -117,21 +136,65 @@
     font: 13.5px/1.45 Georgia, "Times New Roman", serif; color: #fff;
   }
   .wow-tip .name { color: #1eff00; font-size: 15px; }
+  .wow-tip .name.white { color: #fff; }
   .wow-tip .dim { color: #b0b0b0; }
   .wow-tip .row { display: flex; justify-content: space-between; gap: 16px; }
   .wow-tip .yellow { color: #ffd100; }
   .wow-tip .added { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(255,255,255,.12); }
   .gold { color: #ffd700; } .silver { color: #c7c7cf; } .copper { color: #d08a52; }
-  .preview-caption { position: absolute; bottom: 14px; font-size: 12px; color: var(--muted); }
+  .preview-caption { position: absolute; bottom: 16px; font-size: 12px; color: var(--muted); }
 
   /* Sections */
-  section { padding: 72px 0; border-top: 1px solid var(--border); }
-  .section-head { margin-bottom: 32px; }
-  h2 { font-size: 28px; letter-spacing: -0.025em; margin: 0 0 8px; font-weight: 680; }
+  section { padding: 84px 0; border-top: 1px solid var(--border); }
+  section.tint { background: var(--surface); }
+  .section-head { margin-bottom: 36px; max-width: 640px; }
+  .eyebrow { font-size: 13px; font-weight: 650; color: var(--accent); letter-spacing: .02em; margin: 0 0 8px; }
+  h2 { font-size: 32px; line-height: 1.15; letter-spacing: -0.028em; margin: 0 0 10px; font-weight: 700; }
+  h3 { font-size: 16px; margin: 0 0 6px; font-weight: 650; letter-spacing: -0.01em; }
   .section-head p { margin: 0; color: var(--muted); }
+  .section-head .eyebrow { color: var(--accent); margin-bottom: 8px; }
+  .section-head p + p { margin-top: 8px; }
+
+  /* Features */
+  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .feature {
+    padding: 22px; border-radius: 14px; border: 1px solid var(--border); background: var(--bg);
+    transition: border-color .15s, transform .15s;
+  }
+  .feature:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); transform: translateY(-2px); }
+  .feature p { margin: 0; color: var(--muted); font-size: 14px; }
+  .chip {
+    width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; margin-bottom: 14px;
+    background: var(--accent-soft); color: var(--accent);
+  }
+
+  /* How it works */
+  .how { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; counter-reset: how; }
+  .how-step { position: relative; padding: 24px 22px 22px; border-radius: 14px; background: var(--bg); border: 1px solid var(--border); }
+  .how-step::before {
+    counter-increment: how; content: counter(how);
+    display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; margin-bottom: 14px;
+    background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 14px;
+  }
+  .how-step p { margin: 0; color: var(--muted); font-size: 14px; }
+
+  /* The app */
+  .app-grid { display: grid; grid-template-columns: auto 1fr; gap: 56px; align-items: center; }
+  .shot {
+    display: block; width: 449px; max-width: 100%; height: auto; border-radius: 10px;
+    border: 1px solid var(--border); box-shadow: var(--shadow-lg);
+  }
+  .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+  .checks li { position: relative; padding-left: 34px; }
+  .checks li::before {
+    content: ""; position: absolute; left: 0; top: 3px; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--accent-soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236366f1' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center / 13px no-repeat;
+  }
+  .checks strong { display: block; }
+  .checks span { color: var(--muted); font-size: 14px; }
 
   /* Downloads */
-  .list { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--bg); }
+  .list { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--bg); box-shadow: var(--shadow); }
   .item { display: flex; align-items: center; gap: 16px; padding: 18px 20px; }
   .item + .item { border-top: 1px solid var(--border); }
   .icon {
@@ -143,12 +206,6 @@
   .item-desc { color: var(--muted); font-size: 14px; }
   .item-meta { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; margin-right: 8px; }
   .fine { margin: 14px 0 0; font-size: 14px; color: var(--muted); }
-  .privacy-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
-  .privacy-grid h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
-  .privacy-grid ul { margin: 0; padding-left: 18px; color: var(--muted); }
-  .privacy-grid li { margin-bottom: 6px; }
-  footer a { color: inherit; }
-  @media (max-width: 820px) { .privacy-grid { grid-template-columns: 1fr; gap: 20px; } }
   .fine a { color: var(--text); }
   .fine a[aria-disabled="true"] { pointer-events: none; opacity: .5; }
   .item.suggested .item-title::after {
@@ -167,10 +224,8 @@
     padding: 6px 16px; border-radius: 7px; background: transparent; color: var(--muted);
   }
   .seg button[aria-selected="true"] { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
-  .steps { list-style: none; margin: 0; padding: 0; counter-reset: step; display: grid; gap: 4px; }
-  .steps li {
-    counter-increment: step; position: relative; padding: 0 0 22px 48px;
-  }
+  .steps { list-style: none; margin: 0; padding: 0; counter-reset: step; display: grid; gap: 4px; max-width: 760px; }
+  .steps li { counter-increment: step; position: relative; padding: 0 0 22px 48px; }
   .steps li::before {
     content: counter(step); position: absolute; left: 0; top: -1px;
     width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
@@ -187,9 +242,54 @@
   pre code { background: none; padding: 0; }
   .aside {
     margin-top: 12px; padding: 16px 18px; border-radius: 12px; font-size: 14px; color: var(--muted);
-    background: var(--surface); border: 1px solid var(--border);
+    background: var(--surface); border: 1px solid var(--border); max-width: 760px;
   }
   .aside strong { color: var(--text); font-weight: 600; }
+
+  /* Guide */
+  .guide { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .panel { min-width: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--bg); padding: 26px; box-shadow: var(--shadow); }
+  .panel > p { color: var(--muted); font-size: 14px; margin: 0 0 18px; }
+  .stage {
+    border-radius: 12px; padding: 26px 20px; margin-bottom: 18px; display: grid; place-items: center;
+    background: radial-gradient(120% 90% at 20% 0%, #2a2f55, #0d1022 70%);
+  }
+  .legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; font-size: 14px; }
+  .legend li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; }
+  .legend .n {
+    width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 12px; font-weight: 700; background: var(--accent); color: var(--accent-text);
+  }
+  .legend span:last-child { color: var(--muted); }
+  .legend b { color: var(--text); font-weight: 600; }
+  .wow-tip .tag {
+    display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; border-radius: 50%;
+    font: 700 10px/1 ui-sans-serif, system-ui, sans-serif; background: #818cf8; color: #0b0b0f; vertical-align: 1px;
+  }
+  .ah-panel {
+    width: 100%; max-width: 330px; padding: 14px 16px 16px; border-radius: 6px;
+    background: rgba(10, 10, 14, .94); border: 1px solid #5d5034;
+    font: 13px/1.45 Georgia, "Times New Roman", serif; color: #e8e2cf;
+    box-shadow: 0 10px 30px rgba(0,0,0,.35);
+  }
+  .ah-panel .title { color: #ffd100; font-size: 16px; margin-bottom: 2px; }
+  .ah-panel .sub { color: #fff; margin-bottom: 8px; }
+  .ah-panel .dim { color: #a9a38f; font-size: 12px; }
+  .ah-panel .buttons { display: flex; gap: 8px; margin: 12px 0 10px; }
+  .ah-panel .wbtn {
+    flex: 1; text-align: center; padding: 5px 0; border-radius: 4px; color: #ffd100; font-size: 13px;
+    background: linear-gradient(#8b1a1a, #5a0e0e); border: 1px solid #2b0606; box-shadow: inset 0 1px 0 rgba(255,255,255,.15);
+  }
+  .ah-panel .status { color: #fff; margin-bottom: 6px; }
+  .commands { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .commands td { padding: 11px 0; vertical-align: top; border-top: 1px solid var(--border); }
+  .commands tr:first-child td { border-top: 0; padding-top: 0; }
+  .commands td:first-child { white-space: nowrap; padding-right: 18px; }
+  .commands td:last-child { color: var(--muted); }
+  .tips { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; font-size: 14px; }
+  .tips li { padding-left: 18px; position: relative; color: var(--muted); }
+  .tips li::before { content: ""; position: absolute; left: 0; top: 9px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .tips b { color: var(--text); font-weight: 600; }
 
   /* Realms */
   .table-tools { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 14px; }
@@ -199,7 +299,7 @@
   }
   .search:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
   .count { color: var(--muted); font-size: 14px; }
-  .table-wrap { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+  .table-wrap { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--bg); }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   th, td { text-align: left; padding: 12px 18px; }
   th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -218,18 +318,47 @@
   td a.ruleset-link { text-decoration: none; font-weight: 550; }
   td a.ruleset-link:hover { text-decoration: underline; }
 
+  /* FAQ */
+  .faq { display: grid; gap: 10px; max-width: 760px; }
+  .faq details { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); padding: 0 18px; }
+  .faq summary {
+    cursor: pointer; list-style: none; padding: 15px 0; font-weight: 600;
+    display: flex; justify-content: space-between; align-items: center; gap: 16px;
+  }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: "+"; font-size: 20px; font-weight: 400; color: var(--muted); transition: transform .2s; }
+  .faq details[open] summary::after { transform: rotate(45deg); }
+  .faq details p { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+
+  /* Privacy */
+  .privacy-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+  .privacy-grid h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+  .privacy-grid ul { margin: 0; padding-left: 18px; color: var(--muted); }
+  .privacy-grid li { margin-bottom: 6px; }
+
   footer { border-top: 1px solid var(--border); padding: 28px 0 48px; color: var(--muted); font-size: 13px; }
   footer .container { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  footer a { color: inherit; }
 
+  @media (max-width: 900px) {
+    .features, .how { grid-template-columns: 1fr 1fr; }
+    .app-grid { grid-template-columns: 1fr; justify-items: center; gap: 36px; }
+    .guide { grid-template-columns: 1fr; }
+  }
   @media (max-width: 820px) {
     .hero { padding: 56px 0 48px; }
     .hero .container { grid-template-columns: 1fr; gap: 40px; }
     .nav-links { display: none; }
     .item { padding: 16px; }
     .icon, .item-meta { display: none; }
-    section { padding: 56px 0; }
+    section { padding: 60px 0; }
     th, td { padding: 10px 12px; }
     .hide-sm { display: none; }
+    .commands td:first-child { white-space: normal; }
+    .privacy-grid { grid-template-columns: 1fr; gap: 20px; }
+  }
+  @media (max-width: 560px) {
+    .features, .how { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -238,16 +367,15 @@
 <nav>
   <div class="container">
     <a class="brand" href="#">
-      <span class="logo" aria-hidden="true">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
-      </span>
+      <img src="/assets/favicon.svg" width="28" height="28" alt="">
       Auction Avatar
     </a>
     <div class="nav-links">
+      <a href="#how">How it works</a>
+      <a href="#guide">Guide</a>
       <a href="/prices">Prices</a>
-      <a href="#download">Download</a>
-      <a href="#setup">Setup</a>
-      <a href="#realms">Rulesets</a>
+      <a href="#faq">FAQ</a>
+      <a class="btn btn-primary btn-sm" href="#download">Download</a>
     </div>
   </div>
 </nav>
@@ -256,11 +384,16 @@
   <div class="container">
     <div>
       <div class="pill"><span class="live"></span><span id="hero-pill">Free WoW addon</span></div>
-      <h1>AH Prices Always Up To Date</h1>
+      <h1>AH Prices <span class="accent">Always Up To Date</span></h1>
       <p class="lead">Hover over any item to see its lowest, median and highest buyout on your ruleset. Prices come from full AH scans uploaded by players.</p>
       <div class="actions">
-        <a class="btn btn-primary" href="#download">Download</a>
-        <a class="btn btn-ghost" href="#setup">Setup guide</a>
+        <a class="btn btn-primary" href="#download">Download for free</a>
+        <a class="btn btn-ghost" href="#guide">See how it works</a>
+      </div>
+      <div class="stats" id="stats" hidden>
+        <div class="stat"><b id="stat-items">–</b><span>prices tracked</span></div>
+        <div class="stat"><b id="stat-rulesets">–</b><span>rulesets</span></div>
+        <div class="stat"><b id="stat-fresh">–</b><span>newest scan</span></div>
       </div>
     </div>
 
@@ -279,10 +412,100 @@
   </div>
 </header>
 
-<section id="download">
+<section id="features">
   <div class="container">
     <div class="section-head">
-      <h2>Download</h2>
+      <p class="eyebrow">Features</p>
+      <h2>Know what everything is worth</h2>
+      <p>No more guessing at vendor prices or flipping through Auction House pages.</p>
+    </div>
+    <div class="features">
+      <div class="feature">
+        <div class="chip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/></svg></div>
+        <h3>Prices in every tooltip</h3>
+        <p>Bags, bank, loot, chat links and the Auction House itself: any item tooltip shows its price.</p>
+      </div>
+      <div class="feature">
+        <div class="chip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg></div>
+        <h3>Low, median and high</h3>
+        <p>See the cheapest listing, what's typical and the top of the market, plus how many are up.</p>
+      </div>
+      <div class="feature">
+        <div class="chip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><circle cx="17" cy="9" r="2.6"/><path d="M3.5 19c.8-3 3-4.6 5.5-4.6s4.7 1.6 5.5 4.6M15 14.6c2.3-.3 4.4 1 5.2 3.6"/></svg></div>
+        <h3>Shared by everyone</h3>
+        <p>One player's scan updates prices for everyone on the same ruleset and faction.</p>
+      </div>
+      <div class="feature">
+        <div class="chip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></div>
+        <h3>Always know how fresh</h3>
+        <p>Every price says when it was scanned, so you never trust numbers from last week.</p>
+      </div>
+      <div class="feature">
+        <div class="chip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></div>
+        <h3>Search on the web</h3>
+        <p>Look up any item's price from your phone or browser on the <a href="/prices">price search</a>, no game needed.</p>
+      </div>
+      <div class="feature">
+        <div class="chip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+        <h3>Free and open source</h3>
+        <p>No account, no ads. Every line of code is <a href="https://github.com/funnygooberman/AuctionAvatar" target="_blank" rel="noopener">on GitHub</a>, and the app keeps itself up to date.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="how" class="tint">
+  <div class="container">
+    <div class="section-head">
+      <p class="eyebrow">How it works</p>
+      <h2>Scan once, everyone benefits</h2>
+      <p>WoW addons can't use the internet, so a small companion app runs next to the game and does the sharing.</p>
+    </div>
+    <div class="how">
+      <div class="how-step">
+        <h3>Scan the Auction House</h3>
+        <p>Open the Auction House, go to the Auction Avatar tab and click Full Scan. It reads every listing in a few seconds.</p>
+      </div>
+      <div class="how-step">
+        <h3>The app shares it</h3>
+        <p>Click Upload. The app sends your scan to the server, where it replaces the older prices for your ruleset and faction.</p>
+      </div>
+      <div class="how-step">
+        <h3>Prices in your tooltips</h3>
+        <p>Every minute the app downloads the newest prices from everyone. Type <code>/reload</code> and your tooltips are current.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="app">
+  <div class="container app-grid">
+    <picture>
+      <source srcset="/assets/app-dark.png" media="(prefers-color-scheme: dark)">
+      <img class="shot" src="/assets/app-light.png" width="449" height="545" loading="lazy"
+           alt="The Auction Avatar app window: status Running, prices downloaded for 2 rulesets, a scan of 14,382 items uploaded, the WoW folder, automatic updates, and an activity log.">
+    </picture>
+    <div>
+      <div class="section-head" style="margin-bottom: 28px">
+        <p class="eyebrow">The companion app</p>
+        <h2>Set it and forget it</h2>
+        <p>A small window that sits next to the game. It matches your system's light or dark mode.</p>
+      </div>
+      <ul class="checks">
+        <li><strong>Installs the addon for you</strong><span>It finds your WoW folder and copies the addon in. If WoW is somewhere unusual, pick the folder once.</span></li>
+        <li><strong>Uploads your scans</strong><span>As soon as you click Upload in game, your scan goes to everyone on your ruleset.</span></li>
+        <li><strong>Downloads new prices every minute</strong><span>It tells you when new prices arrive, so you know when to <code>/reload</code>.</span></li>
+        <li><strong>Keeps itself up to date</strong><span>New versions install themselves, addon included.</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="download" class="tint">
+  <div class="container">
+    <div class="section-head">
+      <p class="eyebrow">Download</p>
+      <h2>Get Auction Avatar</h2>
       <p>One download has everything: the app, the addon, and your settings.</p>
     </div>
 
@@ -332,7 +555,8 @@
 <section id="setup">
   <div class="container">
     <div class="section-head">
-      <h2>Setup</h2>
+      <p class="eyebrow">Setup</p>
+      <h2>Up and running in two minutes</h2>
     </div>
 
     <div class="seg" role="tablist">
@@ -355,7 +579,84 @@
     </ol>
 
     <div class="aside">
-      <strong>Help keep prices fresh.</strong> Open the Auction House and click <strong>Full Scan</strong> on the Auction Avatar tab. When it finishes, click <strong>Upload</strong>. The game reloads for a moment and the app sends your scan to everyone on your ruleset and faction. <code>/aav status</code> shows how old your prices are.
+      <strong>Next:</strong> help keep prices fresh by scanning the Auction House now and then. The <a href="#guide">guide below</a> shows how.
+    </div>
+  </div>
+</section>
+
+<section id="guide" class="tint">
+  <div class="container">
+    <div class="section-head">
+      <p class="eyebrow">Guide</p>
+      <h2>Using the addon</h2>
+      <p>Everything happens in tooltips and one Auction House tab. There's nothing to set up in game.</p>
+    </div>
+
+    <div class="guide">
+      <div class="panel">
+        <h3>Reading a tooltip</h3>
+        <p>Hover over any item. Auction Avatar adds these lines under the usual tooltip.</p>
+        <div class="stage">
+          <div class="wow-tip" aria-label="Example item tooltip with numbered parts">
+            <div class="name white">Linen Cloth</div>
+            <div class="added">
+              <div class="row"><span class="yellow">AH lowest buyout:<span class="tag">1</span></span><span><span class="silver">9s</span> <span class="copper">80c</span></span></div>
+              <div class="row"><span class="yellow">AH median:<span class="tag">2</span></span><span><span class="silver">12s</span></span></div>
+              <div class="row"><span class="yellow">AH highest:<span class="tag">3</span></span><span><span class="silver">25s</span></span></div>
+              <div class="dim">1,240 listed, scanned 40m ago<span class="tag">4</span></div>
+            </div>
+          </div>
+        </div>
+        <ul class="legend">
+          <li><span class="n">1</span><span><b>Lowest buyout</b>: the cheapest listing, per item. What you'd pay to buy one now.</span></li>
+          <li><span class="n">2</span><span><b>Median</b>: the typical price. A good guide for what to list yours at.</span></li>
+          <li><span class="n">3</span><span><b>Highest</b>: the most expensive listing on the Auction House.</span></li>
+          <li><span class="n">4</span><span><b>Listed and scanned</b>: how many are for sale, and how long ago the price was seen.</span></li>
+        </ul>
+        <p class="fine" style="margin-top: 16px">No price yet? The tooltip says <em>AH: no price data</em> until someone on your ruleset scans that item.</p>
+      </div>
+
+      <div class="panel">
+        <h3>Scanning and sharing</h3>
+        <p>Open any Auction House and click the Auction Avatar tab at the bottom.</p>
+        <div class="stage">
+          <div class="ah-panel" aria-label="Example of the Auction Avatar tab">
+            <div class="title">Auction Avatar</div>
+            <div class="sub">US PvE · Horde Auction House</div>
+            <div class="dim">Scan the whole Auction House, then upload it so everyone on your ruleset and faction gets current prices.</div>
+            <div class="buttons"><span class="wbtn">Full Scan</span><span class="wbtn">Upload</span></div>
+            <div class="status">Scanned 14,382 items. Click Upload to share them (the UI reloads for a moment).</div>
+            <div class="dim">Blizzard allows one full scan every 15 minutes.</div>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>Click <b>Full Scan</b>. It reads every listing in a few seconds.</li>
+          <li>Click <b>Upload</b>. The game reloads for a moment so the app can pick up your scan.</li>
+          <li>The app sends it to everyone on your ruleset and faction. Their tooltips update after their next <code>/reload</code>.</li>
+        </ol>
+      </div>
+
+      <div class="panel">
+        <h3>Chat commands</h3>
+        <p>Type these in the chat box.</p>
+        <table class="commands">
+          <tr><td><code>/aav</code> or <code>/aav status</code></td><td>Your ruleset, how many items have prices, and how old the newest scan is.</td></tr>
+          <tr><td><code>/aav scan</code></td><td>Starts a full scan. The Auction House has to be open.</td></tr>
+          <tr><td><code>/aav upload</code></td><td>Sends your last scan now. The UI reloads for a moment.</td></tr>
+          <tr><td><code>/aav messages</code></td><td>Turns the price message after login and <code>/reload</code> on or off.</td></tr>
+        </table>
+      </div>
+
+      <div class="panel">
+        <h3>Good to know</h3>
+        <ul class="tips">
+          <li><b>New prices need a <code>/reload</code>.</b> Addons only load data at login or <code>/reload</code>. The app tells you when new prices are waiting.</li>
+          <li><b>After you log in</b>, a chat line says whether new prices loaded. If they're more than 3 hours old, it suggests a scan.</li>
+          <li><b>Your own scan counts right away.</b> Your tooltips use whichever is newer: your last scan or the prices from everyone else.</li>
+          <li><b>The neutral Auction House</b> is shared on the website, but doesn't change your tooltips, which follow your own faction.</li>
+          <li><b>One scan every 15 minutes.</b> That's Blizzard's limit, and the button shows a countdown.</li>
+        </ul>
+      </div>
     </div>
   </div>
 </section>
@@ -363,6 +664,7 @@
 <section id="realms">
   <div class="container">
     <div class="section-head">
+      <p class="eyebrow">Live data</p>
       <h2>Rulesets</h2>
       <p>WoW Forever has no realms: everyone on the same ruleset and faction shares an Auction House. These have price data. <a href="/prices">Search every item's price</a>.</p>
       <p class="updated" id="updated" hidden><span class="dot" id="updated-dot"></span><span id="updated-text"></span></p>
@@ -381,10 +683,46 @@
   </div>
 </section>
 
+<section id="faq" class="tint">
+  <div class="container">
+    <div class="section-head">
+      <p class="eyebrow">FAQ</p>
+      <h2>Questions</h2>
+    </div>
+    <div class="faq">
+      <details>
+        <summary>Why do I need the app as well as the addon?</summary>
+        <p>WoW addons can't use the internet. The app runs next to the game: it sends your scans to the server and downloads everyone else's into a file the addon reads.</p>
+      </details>
+      <details>
+        <summary>Can I use the addon without the app?</summary>
+        <p>Yes. <a data-file="AuctionAvatar-addon.zip" aria-disabled="true" href="#">Download the addon on its own</a> and your tooltips use prices from your own scans. You won't get other players' scans, and yours aren't shared.</p>
+      </details>
+      <details>
+        <summary>How fresh are the prices?</summary>
+        <p>As fresh as the newest scan on your ruleset and faction. Each tooltip says how long ago its item was scanned, and the Rulesets table shows the newest scan for each. Prices that haven't been seen in a scan for two weeks are removed.</p>
+      </details>
+      <details>
+        <summary>I uploaded a scan. Why don't other players see it yet?</summary>
+        <p>Their apps download new prices within a minute, but WoW only loads addon data at login or <code>/reload</code>. Once they reload, they have your prices.</p>
+      </details>
+      <details>
+        <summary>Which version of WoW does it work with?</summary>
+        <p>It's made for WoW Forever, where everyone on a ruleset and faction shares an Auction House. Prices are kept per ruleset (like US PvE) and faction.</p>
+      </details>
+      <details>
+        <summary>Is it safe to run?</summary>
+        <p>The app isn't code-signed, so Windows and macOS warn you the first time. All of its code is public on <a href="https://github.com/funnygooberman/AuctionAvatar" target="_blank" rel="noopener">GitHub</a>, and the downloads are built from that code by GitHub. See <a href="#privacy">Privacy</a> for exactly what it sends.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
 <section id="privacy">
   <div class="container">
     <div class="section-head">
-      <h2>Privacy</h2>
+      <p class="eyebrow">Privacy</p>
+      <h2>What the app shares</h2>
       <p>The app collects a small amount of usage data so we can see how many people use Auction Avatar and keep it running well.</p>
     </div>
     <div class="privacy-grid">
@@ -412,7 +750,7 @@
 
 <footer>
   <div class="container">
-    <span>Auction Avatar · <a href="#privacy">Privacy</a> · <a href="https://github.com/funnygooberman/AuctionAvatar" target="_blank" rel="noopener">Source code</a></span>
+    <span>Auction Avatar · <a href="/prices">Prices</a> · <a href="#privacy">Privacy</a> · <a href="https://github.com/funnygooberman/AuctionAvatar" target="_blank" rel="noopener">Source code</a></span>
     <span>Not affiliated with Blizzard Entertainment.</span>
   </div>
 </footer>
@@ -454,7 +792,7 @@
   }
 
   fetch("/api/downloads").then(r => r.json()).then(({ version, files }) => {
-    if (version) document.getElementById("hero-pill").textContent = "Version " + version.replace(/^v/, "");
+    if (version) document.getElementById("hero-pill").textContent = "Free WoW addon · Version " + version.replace(/^v/, "");
     const byName = Object.fromEntries(files.map(f => [f.name, f]));
     document.querySelectorAll("[data-file]").forEach(a => {
       const f = byName[a.dataset.file];
@@ -532,8 +870,8 @@
       };
     }).sort((a, b) => b.last_seen - a.last_seen);
     renderRealms();
-    // "Last updated": the newest scan shared on any ruleset.
     if (realms.length) {
+      // "Last updated": the newest scan shared on any ruleset.
       const newest = realms[0];
       const hours = (Date.now() / 1000 - newest.last_seen) / 3600;
       document.getElementById("updated-dot").style.background = hours < 6 ? "var(--ok)" : hours < 48 ? "var(--warn)" : "var(--old)";
@@ -542,6 +880,12 @@
       strong.textContent = "Last updated " + formatAge(newest.last_seen);
       text.append(strong, ` · newest scan on ${newest.realm} ${newest.faction}`);
       document.getElementById("updated").hidden = false;
+
+      // Hero stats
+      document.getElementById("stat-items").textContent = realms.reduce((n, r) => n + r.items, 0).toLocaleString();
+      document.getElementById("stat-rulesets").textContent = realms.length.toLocaleString();
+      document.getElementById("stat-fresh").textContent = formatAge(newest.last_seen);
+      document.getElementById("stats").hidden = false;
     }
   }).catch(() => {
     tbody.innerHTML = '<tr><td colspan="4" class="empty">Couldn\'t load rulesets.</td></tr>';

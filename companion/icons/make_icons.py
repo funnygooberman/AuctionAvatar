@@ -10,6 +10,9 @@ Writes, next to this file:
   AuctionAvatar.icns   macOS: Apple's icon grid (a smaller rounded square with a soft shadow)
   window.png           the window's title bar and taskbar icon (256 px)
   header-32/48/64.png  the logo in the window's header, for different screen scales
+
+and the website's icons, in server/app/static/assets:
+  favicon.svg, favicon.ico, apple-touch-icon.png
 """
 
 import os
@@ -17,6 +20,7 @@ import os
 from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SITE = os.path.join(HERE, "..", "..", "server", "app", "static", "assets")
 TOP, BOTTOM = (99, 102, 241), (67, 56, 202)  # indigo, as on the website (#6366f1 to #4338ca)
 SCALE = 4  # draw large, then shrink, for smooth edges
 
@@ -83,7 +87,35 @@ def main() -> None:
     mac = tile(1024, inset=100 / 1024, radius=185 / 1024, glyph=0.5, shadow=True)
     mac.save(os.path.join(HERE, "AuctionAvatar.icns"))
     mac.save(os.path.join(HERE, "preview-mac.png"))
-    print("Wrote AuctionAvatar.ico, AuctionAvatar.icns, window.png, header-*.png and preview-mac.png")
+
+    # Website: an SVG for browsers that take one (sharp at any size), an .ico for the rest, and
+    # a square for iPhone and iPad home screens (they round the corners themselves).
+    os.makedirs(SITE, exist_ok=True)
+    win_tile(48).save(os.path.join(SITE, "favicon.ico"), sizes=[(16, 16), (32, 32), (48, 48)],
+                      append_images=[win_tile(16), win_tile(32)])
+    tile(180, inset=0, radius=0, glyph=0.6, shadow=False).convert("RGB").save(
+        os.path.join(SITE, "apple-touch-icon.png"))
+    with open(os.path.join(SITE, "favicon.svg"), "w", encoding="utf-8") as f:
+        f.write(FAVICON_SVG)
+    print("Wrote AuctionAvatar.ico, AuctionAvatar.icns, window.png, header-*.png, preview-mac.png "
+          "and the website's favicons")
+
+
+FAVICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6366f1"/>
+      <stop offset="1" stop-color="#4338ca"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#g)"/>
+  <g transform="translate(11 11) scale(1.75)" fill="none" stroke="#fff" stroke-width="2.9"
+     stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 17l6-6 4 4 8-8"/>
+    <path d="M14 7h7v7"/>
+  </g>
+</svg>
+"""
 
 
 if __name__ == "__main__":
