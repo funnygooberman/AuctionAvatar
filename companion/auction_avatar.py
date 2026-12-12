@@ -8,6 +8,8 @@ WoW addons can't use the internet, so this runs alongside the game and:
     Interface/AddOns/AuctionAvatar/Data.lua, which the addon loads on login or /reload.
   * Reports usage: a random install id (made here, not tied to any account), the app version,
     the OS, and the rulesets played. This powers the server's usage dashboard.
+  * Updates itself: checks the server for a newer release at startup and every few hours, and
+    if there is one, replaces this app and the bundled addon, then restarts.
 
 Standard library only. Run:  python auction_avatar.py   (config.json next to this file)
 """
@@ -17,12 +19,15 @@ import gzip
 import json
 import os
 import platform
+import re
 import shutil
+import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
 from datetime import datetime
 
 BASE_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
@@ -31,6 +36,10 @@ STATE_PATH = os.path.join(BASE_DIR, "state.json")
 ADDON_NAME = "AuctionAvatar"
 APP_VERSION = "dev"  # replaced with the release tag by the build
 UPLOAD_RETRY_DELAY = 600  # seconds to wait after a failed or rate-limited upload
+UPDATE_CHECK_INTERVAL = 6 * 3600
+FROZEN = getattr(sys, "frozen", False)  # running as the built app (not from source)
+PLATFORM = {"win32": "windows", "darwin": "mac"}.get(sys.platform)
+EXE_NAME = "AuctionAvatar.exe" if sys.platform == "win32" else "AuctionAvatar"
 
 
 def log(msg: str) -> None:
@@ -276,6 +285,115 @@ def http_json(url: str, payload=None, api_key: str = "", timeout: int = 60, extr
         return json.loads(body.decode("utf-8"))
 
 
+# --------------------------------------------------------------------------- Self-update
+
+def parse_version(v):
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", (v or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def cleanup_after_update() -> None:
+    """Removes leftovers from a previous update (the old app is kept until the new one starts)."""
+    for name in (EXE_NAME + ".old", ".update", ".update.zip"):
+        path = os.path.join(BASE_DIR, name)
+        for _ in range(10):  # the old process may take a moment to exit
+            try:
+                if os.path.isdir(path):
+                    shutil.rmtree(path)
+                elif os.path.exists(path):
+                    os.remove(path)
+                break
+            except OSError:
+                time.sleep(0.5)
+
+
+def check_for_update(server: str) -> None:
+    """If the server has a newer release, installs it and restarts. Returns if there's nothing to do
+    or the update failed (it's tried again later)."""
+    current = parse_version(APP_VERSION)
+    if not (FROZEN and PLATFORM and current):
+        return  # running from source, or a dev build
+    try:
+        latest_tag = http_json(f"{server}/api/downloads", timeout=20).get("version")
+    except Exception:
+        return
+    latest = parse_version(latest_tag)
+    if not latest or latest <= current:
+        return
+
+    log(f"Updating Auction Avatar from {APP_VERSION} to {latest_tag}...")
+    zip_path = os.path.join(BASE_DIR, ".update.zip")
+    work = os.path.join(BASE_DIR, ".update")
+    exe = os.path.join(BASE_DIR, EXE_NAME)
+    old_exe = exe + ".old"
+    try:
+        req = urllib.request.Request(f"{server}/download/{PLATFORM}?update=1",
+                                     headers={"User-Agent": f"AuctionAvatar-Companion/{APP_VERSION}"})
+        with urllib.request.urlopen(req, timeout=300) as resp, open(zip_path, "wb") as f:
+            shutil.copyfileobj(resp, f)
+        if os.path.isdir(work):
+            shutil.rmtree(work)
+        with zipfile.ZipFile(zip_path) as z:
+            for info in z.infolist():  # refuse paths that would land outside the work folder
+                target = os.path.realpath(os.path.join(work, info.filename))
+                if not target.startswith(os.path.realpath(work) + os.sep):
+                    raise ValueError(f"unsafe path in update: {info.filename}")
+            z.extractall(work)
+
+        root = next((d for d, _, files in os.walk(work) if EXE_NAME in files), None)
+        if not root or not os.path.isdir(os.path.join(root, "addon", ADDON_NAME)):
+            raise ValueError("the download doesn't look like an Auction Avatar bundle")
+
+        # The addon and readme first; the app last, so a failure leaves a working app behind.
+        addon_dst = os.path.join(BASE_DIR, "addon", ADDON_NAME)
+        if os.path.isdir(addon_dst):
+            shutil.rmtree(addon_dst)
+        shutil.copytree(os.path.join(root, "addon", ADDON_NAME), addon_dst)
+        if os.path.exists(os.path.join(root, "README.txt")):
+            shutil.copy2(os.path.join(root, "README.txt"), os.path.join(BASE_DIR, "README.txt"))
+
+        new_exe = os.path.join(root, EXE_NAME)
+        if os.path.exists(old_exe):
+            os.remove(old_exe)
+        if sys.platform == "win32":
+            os.replace(exe, old_exe)  # Windows can rename a running program, not overwrite it
+            try:
+                shutil.move(new_exe, exe)
+            except Exception:
+                os.replace(old_exe, exe)
+                raise
+        else:
+            os.chmod(new_exe, 0o755)
+            os.replace(new_exe, exe)
+    except Exception as e:
+        log(f"Update failed: {e}. Trying again later.")
+        shutil.rmtree(work, ignore_errors=True)
+        try:
+            os.remove(zip_path)
+        except OSError:
+            pass
+        return
+
+    shutil.rmtree(work, ignore_errors=True)
+    try:
+        os.remove(zip_path)
+    except OSError:
+        pass
+    log(f"Updated to {latest_tag}. Restarting...")
+    restart(exe)
+
+
+def restart(exe: str) -> None:
+    env = os.environ.copy()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # the new app must unpack itself, not reuse our files
+    env.pop("_MEIPASS2", None)
+    sys.stdout.flush()
+    if sys.platform == "win32":
+        subprocess.Popen([exe], cwd=BASE_DIR, env=env)  # shares this console window
+        os._exit(0)
+    os.execve(exe, [exe], env)  # macOS: replace this process, keeping the Terminal window
+
+
 # --------------------------------------------------------------------------- App
 
 class Companion:
@@ -285,6 +403,8 @@ class Companion:
         self.api_key = config.get("api_key", "").strip()
         self.download_interval = int(config.get("download_interval_seconds", 300))
         self.check_interval = min(int(config.get("check_interval_seconds", 3)), 3)  # pick up scans quickly
+        self.auto_update = config.get("auto_update", True) is not False
+        self.next_update_check = time.time() + UPDATE_CHECK_INTERVAL
         self.data_lua = os.path.join(self.wow_dir, "Interface", "AddOns", ADDON_NAME, "Data.lua")
         self.mtimes: dict[str, float] = {}
         self.upload_retry_at = 0.0
@@ -413,7 +533,7 @@ class Companion:
     def run(self) -> None:
         log(f"WoW folder: {self.wow_dir}")
         log(f"Server: {self.server}")
-        log(f"Version: {APP_VERSION}")
+        log(f"Version: {APP_VERSION}" + ("" if self.auto_update else " (automatic updates off)"))
         log("Uploading: " + ("enabled" if self.api_key else "disabled (no api_key; download only)"))
         log("Sends anonymous usage data (random ID, app version, OS, rulesets played). See README.txt.")
         while True:
@@ -421,6 +541,9 @@ class Companion:
             if time.time() >= self.next_download:
                 self.download()
                 self.next_download = time.time() + self.download_interval
+            if self.auto_update and time.time() >= self.next_update_check:
+                self.next_update_check = time.time() + UPDATE_CHECK_INTERVAL
+                check_for_update(self.server)
             time.sleep(self.check_interval)
 
 
@@ -442,6 +565,10 @@ def main() -> None:
         config["wow_dir"] = found
     if not os.path.isdir(config["wow_dir"]):
         raise SystemExit(f"WoW folder not found: {config['wow_dir']}\nCheck wow_dir in config.json.")
+
+    cleanup_after_update()
+    if config.get("auto_update", True) is not False:
+        check_for_update(config["server_url"].rstrip("/"))  # restarts the app if it updated
 
     if install_addon(config["wow_dir"]):
         log(f"Installed the Auction Avatar addon into {os.path.join(config['wow_dir'], 'Interface', 'AddOns')}")

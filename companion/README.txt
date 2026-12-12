@@ -15,7 +15,9 @@ Mac
   2. Start WoW (or restart it if it was already open).
 
 The app installs the addon into WoW for you, downloads new prices every few minutes,
-and uploads your own Auction House scans.
+and uploads your own Auction House scans. It also keeps itself and the addon up to date:
+when there's a new version it updates and restarts on its own. Type /reload in game
+afterwards. To turn updates off, set "auto_update" to false in config.json.
 
 In game
   - Hover over any item to see its lowest buyout.

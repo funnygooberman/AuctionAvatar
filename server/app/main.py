@@ -184,6 +184,7 @@ def build_config(request: Request) -> dict:
         "api_key": PUBLIC_UPLOAD_KEY,
         "download_interval_seconds": 300,
         "check_interval_seconds": 3,
+        "auto_update": True,
     }
 
 
@@ -210,8 +211,9 @@ def companion_config(request: Request):
 
 
 @app.get("/download/{platform}", include_in_schema=False)
-def download_bundle(platform: str, request: Request):
-    """Serves the platform bundle with a ready-to-use config.json added inside it."""
+def download_bundle(platform: str, request: Request, update: int = 0):
+    """Serves the platform bundle with a ready-to-use config.json added inside it.
+    ?update=1 is the companion updating itself; those aren't counted as website downloads."""
     name = BUNDLES.get(platform)
     if not name:
         raise HTTPException(status_code=404, detail="Unknown platform")
@@ -241,6 +243,9 @@ def download_bundle(platform: str, request: Request):
         _bundle_cache[platform] = (cache_key, buf.getvalue())
         cached = _bundle_cache[platform]
 
+    if update:
+        return Response(cached[1], media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
     with _write_lock, closing(connect()) as conn, conn:
         conn.execute(
             "INSERT INTO downloads (day, platform, count) VALUES (?, ?, 1) "

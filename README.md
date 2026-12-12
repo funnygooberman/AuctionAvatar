@@ -97,6 +97,10 @@ so you don't need a Mac to build the Mac app.
    Set `GITHUB_REPO` in `.env` first. If the repo is private, also set `GITHUB_TOKEN` to a
    fine-grained token with read-only **Contents** access to the repo.
 
+Players don't need to download anything again: running apps check the server for a newer
+version at startup and every 6 hours, and update themselves and the addon (see section 3). This
+works for apps from v1.0.0 on, as long as the tag looks like `v1.2.3`.
+
 The download buttons stay greyed out until the files are there.
 
 **Who can do what:**
@@ -156,14 +160,24 @@ update.
 Players download the zip for their system, unzip it, and run `AuctionAvatar.exe` on Windows or
 `AuctionAvatar` on Mac. On start, the app:
 1. finds the WoW folder, preferring `_forever_`;
-2. copies the bundled addon into `Interface/AddOns`, if it's missing or out of date;
-3. uploads the player's scans and downloads everyone's prices.
+2. checks for a newer version (see below);
+3. copies the bundled addon into `Interface/AddOns`, if it's missing or out of date;
+4. uploads the player's scans and downloads everyone's prices.
+
+**Automatic updates.** At startup and every 6 hours the app compares its version with the one
+the server offers (`/api/downloads`, from `downloads/version.txt`). If the server's is newer, it
+downloads the bundle for its platform, replaces the bundled addon, the readme and itself, and
+restarts. The new app then installs the new addon into WoW. `config.json` and `state.json` are
+kept. If anything goes wrong, the old app keeps running and tries again later. Updates aren't
+counted as website downloads on the dashboard. Players can turn this off with
+`"auto_update": false` in `config.json`.
 
 `config.json` settings, all filled in by the website:
 - `server_url`: your server.
 - `api_key`: the shared upload key.
 - `wow_dir`: empty means find it automatically. It searches the usual install folders on Windows,
   and `/Applications/World of Warcraft` on Mac. Set it by hand if WoW is installed somewhere else.
+- `auto_update`: `true` (the default) to update automatically.
 
 If an upload is rate limited or the server is down, the app waits 10 minutes before trying
 again.
@@ -184,5 +198,4 @@ The apps aren't code-signed. Windows SmartScreen shows a warning, and on Mac pla
 - The price shown is the lowest **buyout per unit**. Bid-only auctions are ignored.
 - New prices show up in game only after login or `/reload`, because addons can't load files while
   the game is running.
-- The Full Scan button's position may need adjusting for your client's AH layout. See
-  `SetPoint` in `Scanner.lua`.
+- A new addon version reaches a running game after a `/reload`, or a restart if its file list changed.
