@@ -120,8 +120,15 @@ accepted; whichever is newer sets the prices.
 
 It also looks up item icons, categories and vendor prices in WoW: Forever's game data
 (`static-forever-us`) in the background, most-listed items first, and keeps them (icons in
-`data/icons`). Items Forever's data doesn't know show a "?" icon; nothing is filled in from other
-versions of WoW. The market page says while lookups are still running.
+`data/icons`). Nothing is filled in from other versions of WoW. The market page says while lookups
+are still running.
+
+Blizzard's WoW: Forever game data doesn't know every item. Those items go out with the prices
+(`lookup` in `Data.lua`); the addon looks them up in the WoW: Forever game client a little while after
+login (`ItemInfo.lua`) and saves the icon, category, level and vendor price, and the companion sends
+them to `POST /api/iteminfo` after a `/reload` or logout. Only items Blizzard's data didn't know are
+filled in, and the first answer for each counts. Category names are only taken from English game
+clients; others get the English name Blizzard's data uses for the same category.
 
 **Setup:**
 1. Log in at [develop.battle.net](https://develop.battle.net), open **API Access**, and create a

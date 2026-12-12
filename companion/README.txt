@@ -45,6 +45,9 @@ Usage data
     - a random ID made on this computer (not linked to your account or characters)
     - the app version and your operating system
     - the rulesets and factions you've logged into (like US PvE-Horde)
+  It also sends details of items Blizzard's data is missing (icon, category, level and
+  vendor price), which the addon looks up in game, with your game's language, so the
+  website can show them.
   It never sends character names, account names, or your IP address, though a scrambled
   version of your IP is kept to stop spam. Closing the app stops it.
 

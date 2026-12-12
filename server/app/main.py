@@ -478,6 +478,97 @@ async def upload_scan(request: Request, x_api_key: str = Header(default=""),
     return await run_in_threadpool(store_scan, scan, ip, trusted, x_install_id)
 
 
+# ---- item info from the game client
+# Blizzard's WoW: Forever game data doesn't know every item. The addon looks those items up in the
+# WoW: Forever game client itself (the list goes out with the prices), and the app sends what it
+# finds here. Only items Blizzard's data didn't know are filled in, and only the first answer counts.
+
+class ItemInfoUpload(BaseModel):
+    # "en" if the client's language is English: only then are category names used, so the
+    # website's categories stay in one language.
+    locale: str = Field(default="", max_length=10)
+    # One "itemID<TAB>quality<TAB>classID<TAB>class<TAB>subclass<TAB>iconFileID<TAB>itemLevel<TAB>sellPrice<TAB>name" per line
+    items: str = Field(max_length=2_000_000)
+
+
+MAX_ITEM_INFO_LINES = 10_000
+GAME_INFO = 2  # items.info_ok for item info that came from the game client
+
+
+def parse_item_info_lines(text: str, english: bool) -> list[dict]:
+    out = []
+
+    def num(v: str, high: int) -> int | None:
+        return int(v) if v.isdigit() and int(v) <= high else None
+
+    def text_ok(v: str, limit: int) -> str | None:
+        v = clean_text(v.strip(), limit)
+        return v if v and "|" not in v else None
+
+    for line in text.split("\n")[:MAX_ITEM_INFO_LINES]:
+        f = line.split("\t")
+        if len(f) != 9:
+            continue
+        item_id = num(f[0], MAX_ITEM_ID)
+        if not item_id:
+            continue
+        icon = f[5] if f[5].isdigit() and len(f[5]) <= 10 else None
+        out.append({
+            "id": item_id,
+            "quality": num(f[1], 8),
+            "class_id": num(f[2], 100),
+            "class_name": text_ok(f[3], 60) if english else None,
+            "subclass_name": text_ok(f[4], 60) if english else None,
+            "icon": icon,
+            "item_level": num(f[6], 1000),
+            "vendor_price": (num(f[7], MAX_PRICE) or None),
+            "name": text_ok(f[8], 120),
+        })
+    return out
+
+
+@app.post("/api/iteminfo")
+async def upload_item_info(request: Request, x_api_key: str = Header(default="")):
+    trusted = bool(x_api_key) and x_api_key in UPLOAD_KEYS
+    public = bool(PUBLIC_UPLOAD_KEY) and x_api_key == PUBLIC_UPLOAD_KEY
+    if not (trusted or public):
+        raise HTTPException(status_code=401, detail="Invalid API key")
+    if not trusted:
+        check_rate_limit(client_ip(request))
+    body = await request.body()
+    if len(body) > 2_100_000:
+        raise HTTPException(status_code=413, detail="Upload too large")
+    try:
+        upload = ItemInfoUpload.model_validate_json(body)
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=e.errors(include_url=False, include_context=False, include_input=False))
+    return await run_in_threadpool(store_item_info, upload)
+
+
+def store_item_info(upload: ItemInfoUpload) -> dict:
+    global _info_version
+    rows = parse_item_info_lines(upload.items, upload.locale.lower().startswith("en"))
+    now = int(time.time())
+    accepted = 0
+    with _write_lock, closing(connect()) as conn, conn:
+        # English category names Blizzard gave other items, for clients in other languages
+        classes = dict(conn.execute("SELECT class_id, MIN(class_name) FROM items WHERE info_ok = 1 "
+                                    "AND class_id IS NOT NULL AND class_name IS NOT NULL GROUP BY class_id"))
+        for r in rows:
+            class_name = r["class_name"] or classes.get(r["class_id"])
+            cur = conn.execute(
+                "UPDATE items SET icon = ?, class_id = ?, class_name = ?, subclass_name = ?, item_level = ?, "
+                "vendor_price = ?, quality = COALESCE(?, quality), name = CASE WHEN name = '' THEN COALESCE(?, '') "
+                "ELSE name END, info_at = ?, info_ok = ? WHERE item_id = ? AND info_ok = 0",
+                (r["icon"], r["class_id"] if class_name else None, class_name, r["subclass_name"], r["item_level"],
+                 r["vendor_price"], r["quality"], r["name"], now, GAME_INFO, r["id"]))
+            accepted += cur.rowcount
+    if accepted:
+        _info_version += 1
+        print(f"Item info (game client): {accepted} of {len(rows)} items filled in", flush=True)
+    return {"accepted": accepted, "received": len(rows)}
+
+
 def store_scan(scan: ScanUpload, ip: str, trusted: bool, x_install_id: str, uploader: str | None = None) -> dict:
     if not RULESET_RE.match(scan.realm_key):
         raise HTTPException(status_code=400, detail="Unknown ruleset")
@@ -643,10 +734,15 @@ def build_prices() -> dict:
                 if median is not None and high is not None:
                     entry += f":{median}:{high}"
                 realms.setdefault(realm_key, []).append(entry)
+            # Items with prices that Blizzard's game data doesn't know: the addon looks them up in game.
+            lookup = [str(r[0]) for r in conn.execute(
+                "SELECT DISTINCT p.item_id FROM prices p JOIN items i ON i.item_id = p.item_id "
+                "WHERE p.seen_at >= ? AND i.info_ok = 0 ORDER BY p.item_id LIMIT ?", (cutoff, MAX_ITEM_INFO_LINES))]
         body = json.dumps({
             "version": version,
             "generated_at": int(time.time()),
             "realms": {k: ";".join(v) for k, v in realms.items()},
+            "lookup": ",".join(lookup),
         }, separators=(",", ":")).encode("utf-8")
         built = {"version": version, "body": body, "gzip": gzip.compress(body, compresslevel=6)}
         _cache = built  # replaced in one step, so readers never see a half-built copy

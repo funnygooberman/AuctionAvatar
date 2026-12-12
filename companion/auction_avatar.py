@@ -794,7 +794,36 @@ class Companion:
                     log(f"Upload failed for {realm_key}: {e}; retrying in {UPLOAD_RETRY_DELAY // 60} minutes.")
                     self.upload_retry_at = time.time() + UPLOAD_RETRY_DELAY
                     return
+            if not self.upload_item_info(db.get("itemInfo")):
+                return
             self.mtimes[path] = mtime
+
+    def upload_item_info(self, info) -> bool:
+        """Sends item details the addon looked up in game, for items Blizzard's data doesn't know.
+        Returns False if the server should be left alone for a while."""
+        if not isinstance(info, dict) or not isinstance(info.get("data"), str) or not info["data"]:
+            return True
+        at = int(info.get("at") or 0)
+        if at <= int(self.state.get("item_info_uploaded", 0)):
+            return True
+        try:
+            res = http_json(f"{self.server}/api/iteminfo",
+                            {"locale": str(info.get("locale") or "")[:10], "items": info["data"]},
+                            api_key=self.api_key)
+            log(f"Sent details for {res.get('received')} items looked up in game "
+                f"({res.get('accepted')} new to the server).")
+        except urllib.error.HTTPError as e:
+            if e.code == 429 or e.code >= 500:
+                self.upload_retry_at = time.time() + UPLOAD_RETRY_DELAY
+                return False
+            log(f"Item details rejected: HTTP {e.code}")
+        except Exception as e:
+            log(f"Couldn't send item details: {e}; retrying in {UPLOAD_RETRY_DELAY // 60} minutes.")
+            self.upload_retry_at = time.time() + UPLOAD_RETRY_DELAY
+            return False
+        self.state["item_info_uploaded"] = at
+        self.save_state()
+        return True
 
     # ---- download
     def download(self) -> None:
@@ -830,7 +859,12 @@ class Companion:
         ]
         for realm_key, data in sorted(res["realms"].items()):
             lines.append(f"    [{lua_string(realm_key)}] = {lua_string(data)},")
-        lines += ["  },", "}", ""]
+        lines.append("  },")
+        # Items Blizzard's data doesn't know; the addon looks them up in game for the website.
+        lookup = res.get("lookup")
+        if isinstance(lookup, str) and re.fullmatch(r"[0-9,]*", lookup):
+            lines.append(f"  lookup = {lua_string(lookup)},")
+        lines += ["}", ""]
         tmp = self.data_lua + ".tmp"
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines))
