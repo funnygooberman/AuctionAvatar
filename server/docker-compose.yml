@@ -5,7 +5,12 @@ services:
     environment:
       # Comma-separated list of keys allowed to upload scans. Set in .env.
       UPLOAD_API_KEYS: ${UPLOAD_API_KEYS}
+      # Shared key put into every player's config.json, so anyone can upload.
+      PUBLIC_UPLOAD_KEY: ${PUBLIC_UPLOAD_KEY:-}
+      UPLOADS_PER_HOUR_PER_IP: ${UPLOADS_PER_HOUR_PER_IP:-6}
       MAX_AGE_DAYS: ${MAX_AGE_DAYS:-14}
+      # Password for the usage dashboard (username: admin). Empty = dashboard off.
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       # Optional; if empty, the server works out its own address from each request.
       PUBLIC_URL: ${PUBLIC_URL:-}
     volumes:
@@ -24,6 +29,7 @@ services:
       - "443:443"
     environment:
       DOMAIN: ${DOMAIN}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin.localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

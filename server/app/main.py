@@ -1,35 +1,63 @@
 """Auction Avatar price server.
 
-POST /api/scans   upload a scan (needs X-Api-Key header matching UPLOAD_API_KEYS)
-GET  /api/prices  download latest prices for all realms (public; ?since=<version> to skip if unchanged)
-GET  /api/realms  summary per realm
-GET  /api/downloads  files available in DOWNLOADS_DIR
-GET  /           website
-GET  /config.json  companion config pre-filled with this server's URL
-GET  /downloads/<file>
+POST /api/scans          upload a scan (X-Api-Key: PUBLIC_UPLOAD_KEY or one of UPLOAD_API_KEYS)
+GET  /api/prices         latest prices for all realms (?since=<version> to skip if unchanged)
+GET  /api/realms         summary per realm
+GET  /api/downloads      files available in DOWNLOADS_DIR
+GET  /download/{platform}  windows|mac: complete bundle with config.json added
+GET  /config.json        companion config for this server
+POST /api/ping           companion usage report (install id, version, OS, realms)
+GET  /                   website
+GET  /admin/             usage dashboard (HTTP Basic auth, ADMIN_PASSWORD)
+GET  /admin/api/summary  dashboard data
 GET  /health
 """
 
+import hashlib
+import io
+import json
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import time
+import zipfile
+from collections import deque
 from contextlib import closing
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 DB_PATH = os.environ.get("DB_PATH", "prices.db")
+# Private keys (yours): no rate limit. Never shipped to players.
 UPLOAD_KEYS = {k.strip() for k in os.environ.get("UPLOAD_API_KEYS", "").split(",") if k.strip()}
+# Shared key that goes into every player's config.json. Treat it as public.
+PUBLIC_UPLOAD_KEY = os.environ.get("PUBLIC_UPLOAD_KEY", "").strip()
+UPLOADS_PER_HOUR_PER_IP = int(os.environ.get("UPLOADS_PER_HOUR_PER_IP", "6"))
 MAX_AGE_DAYS = int(os.environ.get("MAX_AGE_DAYS", "14"))
 DOWNLOADS_DIR = os.environ.get("DOWNLOADS_DIR", "downloads")
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+NEW_INSTALLS_PER_IP_PER_DAY = int(os.environ.get("NEW_INSTALLS_PER_IP_PER_DAY", "5"))
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
 ENTRY_RE = re.compile(r"(\d+):(\d+):(\d+):(\d+)")
+MAX_ENTRIES = 250_000
+MAX_ITEM_ID = 10_000_000
+MAX_PRICE = 100_000_000_000   # 10 million gold, in copper
+MAX_QUANTITY = 10_000_000
+MAX_SCAN_AGE = 2 * 86400      # reject scans older than 2 days
+INSTALL_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+BUNDLES = {
+    "windows": "AuctionAvatar-Windows.zip",
+    "mac": "AuctionAvatar-macOS-arm64.zip",
+}
 
 app = FastAPI(title="Auction Avatar")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -37,6 +65,9 @@ app.mount("/downloads", StaticFiles(directory=DOWNLOADS_DIR, check_dir=False), n
 
 _write_lock = threading.Lock()
 _cache: dict = {"version": None, "payload": None}
+_bundle_cache: dict = {}
+_upload_times: dict[str, deque] = {}
+_rate_lock = threading.Lock()
 
 
 def connect() -> sqlite3.Connection:
@@ -64,11 +95,88 @@ def init_db() -> None:
                 item_count  INTEGER NOT NULL,
                 uploaded_at INTEGER NOT NULL
             );
+            -- Usage tracking (one row per companion install; ids are random, made on the player's PC)
+            CREATE TABLE IF NOT EXISTS installs (
+                install_id  TEXT PRIMARY KEY,
+                first_seen  INTEGER NOT NULL,
+                last_seen   INTEGER NOT NULL,
+                os          TEXT,
+                app_version TEXT,
+                ip_hash     TEXT,
+                syncs       INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS activity (
+                install_id TEXT NOT NULL,
+                day        TEXT NOT NULL,
+                PRIMARY KEY (install_id, day)
+            );
+            CREATE TABLE IF NOT EXISTS install_realms (
+                install_id TEXT NOT NULL,
+                realm_key  TEXT NOT NULL,
+                last_seen  INTEGER NOT NULL,
+                PRIMARY KEY (install_id, realm_key)
+            );
+            CREATE TABLE IF NOT EXISTS downloads (
+                day      TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                count    INTEGER NOT NULL,
+                PRIMARY KEY (day, platform)
+            );
+            CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """
         )
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(scans)")}
+        if "uploader" not in cols:
+            conn.execute("ALTER TABLE scans ADD COLUMN uploader TEXT")
+        if "install_id" not in cols:
+            conn.execute("ALTER TABLE scans ADD COLUMN install_id TEXT")
+        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('hash_salt', ?)", (secrets.token_hex(16),))
 
 
 init_db()
+
+with closing(connect()) as _conn:
+    HASH_SALT = _conn.execute("SELECT value FROM meta WHERE key = 'hash_salt'").fetchone()[0]
+
+
+def ip_hash(ip: str) -> str:
+    # Salted so the stored value can't be turned back into the IP address.
+    return hashlib.sha256(f"{HASH_SALT}:{ip}".encode()).hexdigest()[:16]
+
+
+def utc_day(ts: float) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+
+def clean_text(s: str, limit: int) -> str:
+    return "".join(c for c in s if c.isprintable())[:limit]
+
+
+def client_ip(request: Request) -> str:
+    # Behind Cloudflare the real visitor IP is in CF-Connecting-IP; otherwise uvicorn's
+    # --proxy-headers has already put the forwarded IP in request.client.
+    return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "unknown")
+
+
+def check_rate_limit(ip: str) -> None:
+    now = time.time()
+    with _rate_lock:
+        times = _upload_times.setdefault(ip, deque())
+        while times and times[0] < now - 3600:
+            times.popleft()
+        if len(times) >= UPLOADS_PER_HOUR_PER_IP:
+            raise HTTPException(status_code=429, detail="Too many uploads; try again later")
+        times.append(now)
+
+
+def build_config(request: Request) -> dict:
+    return {
+        "wow_dir": "",
+        "server_url": PUBLIC_URL or str(request.base_url).rstrip("/"),
+        "api_key": PUBLIC_UPLOAD_KEY,
+        "download_interval_seconds": 300,
+        "check_interval_seconds": 10,
+    }
 
 
 class ScanUpload(BaseModel):
@@ -89,15 +197,50 @@ def index():
 
 @app.get("/config.json", include_in_schema=False)
 def companion_config(request: Request):
-    server_url = PUBLIC_URL or str(request.base_url).rstrip("/")
-    config = {
-        "wow_dir": "",
-        "server_url": server_url,
-        "api_key": "",
-        "download_interval_seconds": 300,
-        "check_interval_seconds": 10,
-    }
-    return JSONResponse(config, headers={"Content-Disposition": 'attachment; filename="config.json"'})
+    return JSONResponse(build_config(request),
+                        headers={"Content-Disposition": 'attachment; filename="config.json"'})
+
+
+@app.get("/download/{platform}", include_in_schema=False)
+def download_bundle(platform: str, request: Request):
+    """Serves the platform bundle with a ready-to-use config.json added inside it."""
+    name = BUNDLES.get(platform)
+    if not name:
+        raise HTTPException(status_code=404, detail="Unknown platform")
+    src = os.path.join(DOWNLOADS_DIR, name)
+    if not os.path.isfile(src):
+        raise HTTPException(status_code=404, detail="Not available yet")
+
+    config_bytes = json.dumps(build_config(request), indent=2).encode("utf-8")
+    cache_key = (os.path.getmtime(src), config_bytes)
+    cached = _bundle_cache.get(platform)
+    if not cached or cached[0] != cache_key:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(src) as zin, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+            root = "AuctionAvatar"
+            for info in zin.infolist():
+                path = info.filename.replace("\\", "/")
+                if path.endswith("/config.json") or path == "config.json":
+                    continue
+                if "/" in path:
+                    root = path.split("/", 1)[0]
+                info.filename = path
+                zout.writestr(info, zin.read(info))  # keeps permissions (macOS executable bit)
+            cfg = zipfile.ZipInfo(f"{root}/config.json", date_time=time.localtime()[:6])
+            cfg.compress_type = zipfile.ZIP_DEFLATED
+            cfg.external_attr = 0o644 << 16
+            zout.writestr(cfg, config_bytes)
+        _bundle_cache[platform] = (cache_key, buf.getvalue())
+        cached = _bundle_cache[platform]
+
+    with _write_lock, closing(connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO downloads (day, platform, count) VALUES (?, ?, 1) "
+            "ON CONFLICT (day, platform) DO UPDATE SET count = count + 1",
+            (utc_day(time.time()), platform),
+        )
+    return Response(cached[1], media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.get("/api/downloads")
@@ -117,21 +260,41 @@ def list_downloads():
 
 
 @app.post("/api/scans")
-def upload_scan(scan: ScanUpload, x_api_key: str = Header(default="")):
-    if not UPLOAD_KEYS or x_api_key not in UPLOAD_KEYS:
+def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(default=""),
+                x_install_id: str = Header(default="")):
+    trusted = bool(x_api_key) and x_api_key in UPLOAD_KEYS
+    public = bool(PUBLIC_UPLOAD_KEY) and x_api_key == PUBLIC_UPLOAD_KEY
+    if not (trusted or public):
         raise HTTPException(status_code=401, detail="Invalid API key")
 
+    ip = client_ip(request)
+    if not trusted:
+        check_rate_limit(ip)
+
+    if any(ord(c) < 32 for c in scan.realm_key):
+        raise HTTPException(status_code=400, detail="Invalid realm name")
     now = int(time.time())
     if scan.scanned_at > now + 3600:
         raise HTTPException(status_code=400, detail="scanned_at is in the future; check your PC clock")
+    if scan.scanned_at < now - MAX_SCAN_AGE:
+        raise HTTPException(status_code=400, detail="Scan is too old")
 
     rows = []
     for m in ENTRY_RE.finditer(scan.data):
         item_id, price, qty, seen = map(int, m.groups())
-        rows.append((scan.realm_key, item_id, price, qty, min(seen, now)))
+        if not (0 < item_id <= MAX_ITEM_ID and 0 < price <= MAX_PRICE and 0 < qty <= MAX_QUANTITY):
+            continue
+        seen = min(seen, now)
+        if seen < now - MAX_SCAN_AGE:
+            continue
+        rows.append((scan.realm_key, item_id, price, qty, seen))
+        if len(rows) > MAX_ENTRIES:
+            raise HTTPException(status_code=413, detail="Too many entries")
     if not rows:
-        raise HTTPException(status_code=400, detail="No price entries in data")
+        raise HTTPException(status_code=400, detail="No valid price entries in data")
 
+    uploader = "trusted" if trusted else ip_hash(ip)
+    install_id = x_install_id if INSTALL_ID_RE.match(x_install_id) else None
     with _write_lock, closing(connect()) as conn, conn:
         conn.executemany(
             """
@@ -146,8 +309,9 @@ def upload_scan(scan: ScanUpload, x_api_key: str = Header(default="")):
             rows,
         )
         conn.execute(
-            "INSERT INTO scans (realm_key, scanned_at, item_count, uploaded_at) VALUES (?, ?, ?, ?)",
-            (scan.realm_key, scan.scanned_at, len(rows), now),
+            "INSERT INTO scans (realm_key, scanned_at, item_count, uploaded_at, uploader, install_id) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (scan.realm_key, scan.scanned_at, len(rows), now, uploader, install_id),
         )
     _cache["version"] = None
     return {"ok": True, "items": len(rows)}
@@ -186,3 +350,157 @@ def get_realms():
             "SELECT realm_key, COUNT(*), MAX(seen_at) FROM prices GROUP BY realm_key ORDER BY realm_key"
         ).fetchall()
     return [{"realm_key": r[0], "items": r[1], "last_seen": r[2]} for r in rows]
+
+
+# --------------------------------------------------------------------------- usage tracking
+
+class Ping(BaseModel):
+    install_id: str = Field(min_length=32, max_length=32)
+    version: str = Field(default="", max_length=40)
+    os: str = Field(default="", max_length=80)
+    realms: list[str] = Field(default_factory=list, max_length=50)
+
+
+@app.post("/api/ping")
+def ping(report: Ping, request: Request):
+    """Called by the companion app every few minutes. Powers the usage dashboard."""
+    if not INSTALL_ID_RE.match(report.install_id):
+        raise HTTPException(status_code=400, detail="Invalid install id")
+    now = int(time.time())
+    iph = ip_hash(client_ip(request))
+    version = clean_text(report.version, 40)
+    os_name = clean_text(report.os, 80)
+    realms = [r for r in (clean_text(x, 120) for x in report.realms) if len(r) >= 3][:20]
+
+    with _write_lock, closing(connect()) as conn, conn:
+        known = conn.execute("SELECT 1 FROM installs WHERE install_id = ?", (report.install_id,)).fetchone()
+        if known:
+            conn.execute(
+                "UPDATE installs SET last_seen = ?, os = ?, app_version = ?, ip_hash = ?, syncs = syncs + 1 "
+                "WHERE install_id = ?",
+                (now, os_name, version, iph, report.install_id),
+            )
+        else:
+            # Stop one machine from inventing lots of fake installs.
+            recent = conn.execute(
+                "SELECT COUNT(*) FROM installs WHERE ip_hash = ? AND first_seen >= ?", (iph, now - 86400)
+            ).fetchone()[0]
+            if recent >= NEW_INSTALLS_PER_IP_PER_DAY:
+                return {"ok": True}
+            conn.execute(
+                "INSERT INTO installs (install_id, first_seen, last_seen, os, app_version, ip_hash, syncs) "
+                "VALUES (?, ?, ?, ?, ?, ?, 1)",
+                (report.install_id, now, now, os_name, version, iph),
+            )
+        conn.execute("INSERT OR IGNORE INTO activity (install_id, day) VALUES (?, ?)",
+                     (report.install_id, utc_day(now)))
+        conn.executemany(
+            "INSERT INTO install_realms (install_id, realm_key, last_seen) VALUES (?, ?, ?) "
+            "ON CONFLICT (install_id, realm_key) DO UPDATE SET last_seen = excluded.last_seen",
+            [(report.install_id, r, now) for r in realms],
+        )
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- admin dashboard
+
+_basic = HTTPBasic(realm="Auction Avatar dashboard")
+
+
+def require_admin(creds: HTTPBasicCredentials = Depends(_basic)) -> None:
+    if not ADMIN_PASSWORD:
+        raise HTTPException(status_code=404)
+    user_ok = secrets.compare_digest(creds.username.encode(), b"admin")
+    pass_ok = secrets.compare_digest(creds.password.encode(), ADMIN_PASSWORD.encode())
+    if not (user_ok and pass_ok):
+        time.sleep(1)  # slow down password guessing
+        raise HTTPException(status_code=401, detail="Wrong username or password",
+                            headers={"WWW-Authenticate": 'Basic realm="Auction Avatar dashboard"'})
+
+
+@app.get("/admin/", include_in_schema=False, dependencies=[Depends(require_admin)])
+def admin_page():
+    return FileResponse(os.path.join(STATIC_DIR, "admin.html"), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/admin/api/summary", include_in_schema=False, dependencies=[Depends(require_admin)])
+def admin_summary(days: int = 30):
+    days = days if days in (7, 30, 90) else 30
+    now = int(time.time())
+    since = now - days * 86400
+    day_list = [utc_day(now - i * 86400) for i in range(days - 1, -1, -1)]
+    first_day = day_list[0]
+
+    with closing(connect()) as conn:
+        q = lambda sql, *a: conn.execute(sql, a).fetchall()
+        one = lambda sql, *a: conn.execute(sql, a).fetchone()[0]
+
+        kpis = {
+            "active_24h": one("SELECT COUNT(*) FROM installs WHERE last_seen >= ?", now - 86400),
+            "active_7d": one("SELECT COUNT(DISTINCT install_id) FROM activity WHERE day >= ?", utc_day(now - 6 * 86400)),
+            "active_range": one("SELECT COUNT(DISTINCT install_id) FROM activity WHERE day >= ?", first_day),
+            "total_installs": one("SELECT COUNT(*) FROM installs"),
+            "new_range": one("SELECT COUNT(*) FROM installs WHERE first_seen >= ?", since),
+            "scans_range": one("SELECT COUNT(*) FROM scans WHERE uploaded_at >= ?", since),
+            "downloads_range": one("SELECT COALESCE(SUM(count), 0) FROM downloads WHERE day >= ?", first_day),
+            "realms_fresh": one("SELECT COUNT(DISTINCT realm_key) FROM prices WHERE seen_at >= ?", now - 7 * 86400),
+        }
+
+        daily = {d: {"day": d, "active": 0, "new": 0, "scans": 0, "windows": 0, "mac": 0} for d in day_list}
+        for d, n in q("SELECT day, COUNT(*) FROM activity WHERE day >= ? GROUP BY day", first_day):
+            if d in daily: daily[d]["active"] = n
+        for (ts,) in q("SELECT first_seen FROM installs WHERE first_seen >= ?", since):
+            d = utc_day(ts)
+            if d in daily: daily[d]["new"] += 1
+        for (ts,) in q("SELECT uploaded_at FROM scans WHERE uploaded_at >= ?", since):
+            d = utc_day(ts)
+            if d in daily: daily[d]["scans"] += 1
+        for d, platform, n in q("SELECT day, platform, count FROM downloads WHERE day >= ?", first_day):
+            if d in daily and platform in ("windows", "mac"): daily[d][platform] += n
+
+        breakdown = lambda col: [
+            {"label": label or "Unknown", "count": n}
+            for label, n in q(f"SELECT {col}, COUNT(*) FROM installs WHERE last_seen >= ? "
+                              f"GROUP BY {col} ORDER BY COUNT(*) DESC", since)
+        ]
+        os_breakdown = breakdown("os")
+        version_breakdown = breakdown("app_version")
+
+        realm_scans = {rk: (n, last) for rk, n, last in q(
+            "SELECT realm_key, COUNT(*), MAX(uploaded_at) FROM scans WHERE uploaded_at >= ? GROUP BY realm_key", since)}
+        realm_players = {rk: n for rk, n in q(
+            "SELECT realm_key, COUNT(DISTINCT install_id) FROM install_realms WHERE last_seen >= ? GROUP BY realm_key",
+            since)}
+        realms = sorted(
+            ({"realm_key": rk, "players": realm_players.get(rk, 0),
+              "scans": realm_scans.get(rk, (0, None))[0], "last_scan": realm_scans.get(rk, (0, None))[1]}
+             for rk in set(realm_scans) | set(realm_players)),
+            key=lambda r: (-r["players"], -r["scans"], r["realm_key"]),
+        )
+
+        scans_by_install = {i: n for i, n in q(
+            "SELECT install_id, COUNT(*) FROM scans WHERE install_id IS NOT NULL GROUP BY install_id")}
+        days_by_install = {i: n for i, n in q(
+            "SELECT install_id, COUNT(*) FROM activity WHERE day >= ? GROUP BY install_id", first_day)}
+        realms_by_install: dict[str, list[str]] = {}
+        for i, rk in q("SELECT install_id, realm_key FROM install_realms ORDER BY last_seen DESC"):
+            realms_by_install.setdefault(i, []).append(rk)
+        players = [
+            {"install_id": i, "first_seen": fs, "last_seen": ls, "os": os_name or "Unknown",
+             "version": ver or "Unknown", "syncs": syncs, "scans": scans_by_install.get(i, 0),
+             "days_active": days_by_install.get(i, 0), "realms": realms_by_install.get(i, [])}
+            for i, fs, ls, os_name, ver, syncs in q(
+                "SELECT install_id, first_seen, last_seen, os, app_version, syncs FROM installs "
+                "WHERE last_seen >= ? ORDER BY last_seen DESC LIMIT 1000", since)
+        ]
+
+    return {
+        "generated_at": now,
+        "days": days,
+        "kpis": kpis,
+        "daily": [daily[d] for d in day_list],
+        "os": os_breakdown,
+        "versions": version_breakdown,
+        "realms": realms,
+        "players": players,
+    }

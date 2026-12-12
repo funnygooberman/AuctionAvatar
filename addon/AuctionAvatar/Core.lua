@@ -5,6 +5,7 @@ ns.prices = {}
 
 local DEFAULTS = {
   scans = {},       -- [realmKey] = { realm, faction, scannedAt, data = "id:price:qty:ts;..." }
+  seen = {},        -- [realmKey] = last login time; the companion reports these realms for usage stats
   settings = {
     showQuantity = true,
     showAge = true,
@@ -91,6 +92,7 @@ loader:RegisterEvent("PLAYER_LOGIN")
 loader:SetScript("OnEvent", function()
   AuctionAvatarDB = AuctionAvatarDB or {}
   ApplyDefaults(AuctionAvatarDB, DEFAULTS)
+  AuctionAvatarDB.seen[ns.RealmKey()] = time()
   LoadPrices()
 end)
 

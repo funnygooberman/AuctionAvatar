@@ -1,0 +1,38 @@
+Auction Avatar
+==============
+
+Windows
+  1. Double-click AuctionAvatar.exe and leave the window open while you play.
+     If Windows SmartScreen stops it, click "More info", then "Run anyway".
+  2. Start WoW (or restart it if it was already open).
+
+Mac
+  1. macOS blocks apps that aren't from the App Store or signed by Apple. To allow it,
+     open Terminal in this folder and run:
+         xattr -dr com.apple.quarantine .
+         ./AuctionAvatar
+     Leave the Terminal window open while you play.
+  2. Start WoW (or restart it if it was already open).
+
+The app installs the addon into WoW for you, downloads new prices every few minutes,
+and uploads your own Auction House scans.
+
+In game
+  - Hover over any item to see its lowest buyout.
+  - Open the Auction House and click "Full Scan" to scan it, then type /reload
+    so the app can upload your scan.
+  - /aav status shows whether prices loaded.
+
+Usage data
+  While it runs, the app sends some anonymous usage data about every 5 minutes, so we
+  can see how many people use Auction Avatar:
+    - a random ID made on this computer (not linked to your account or characters)
+    - the app version and your operating system
+    - the names of the realms and factions you've logged into
+  It never sends character names, account names, or your IP address, though a scrambled
+  version of your IP is kept to stop spam. Closing the app stops it.
+
+If the app can't find your WoW folder, open config.json in a text editor and set
+"wow_dir" to your game folder, e.g.
+  "C:\\Program Files (x86)\\World of Warcraft\\_forever_"
+  "/Applications/World of Warcraft/_forever_"

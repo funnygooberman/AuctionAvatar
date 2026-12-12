@@ -1,4 +1,14 @@
+# Public site: website, downloads and the API. The dashboard isn't reachable here.
 {$DOMAIN} {
 	encode gzip
+	respond /admin* 404
+	reverse_proxy api:8000
+}
+
+# Dashboard: its own domain. Everything is mapped onto the app's /admin/ pages,
+# which also require the dashboard password.
+{$ADMIN_DOMAIN:admin.localhost} {
+	encode gzip
+	rewrite * /admin{uri}
 	reverse_proxy api:8000
 }

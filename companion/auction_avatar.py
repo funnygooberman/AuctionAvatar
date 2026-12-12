@@ -1,11 +1,13 @@
 """Auction Avatar companion app.
 
 WoW addons can't use the internet, so this runs alongside the game and:
+  * Installs/updates the addon from the bundled addon/AuctionAvatar folder, if present.
   * Uploads: watches WTF/Account/*/SavedVariables/AuctionAvatar.lua for new scans
     (written when you /reload or log out) and sends them to the server.
-    Only needed if you scan; requires "api_key" in config.json.
   * Downloads: fetches the latest prices from the server every few minutes and writes
     Interface/AddOns/AuctionAvatar/Data.lua, which the addon loads on login or /reload.
+  * Reports usage: a random install id (made here, not tied to any account), the app version,
+    the OS, and the realms played. This powers the server's usage dashboard.
 
 Standard library only. Run:  python auction_avatar.py   (config.json next to this file)
 """
@@ -14,16 +16,21 @@ import glob
 import gzip
 import json
 import os
+import platform
+import shutil
 import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime
 
 BASE_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 STATE_PATH = os.path.join(BASE_DIR, "state.json")
 ADDON_NAME = "AuctionAvatar"
+APP_VERSION = "dev"  # replaced with the release tag by the build
+UPLOAD_RETRY_DELAY = 600  # seconds to wait after a failed or rate-limited upload
 
 
 def log(msg: str) -> None:
@@ -46,13 +53,47 @@ def wow_install_roots() -> list[str]:
 
 
 def detect_wow_dir():
-    """Finds the game flavor folder that has this addon installed."""
-    for root in wow_install_roots():
-        for flavor in WOW_FLAVORS:
-            path = os.path.join(root, flavor)
-            if os.path.isdir(os.path.join(path, "Interface", "AddOns", ADDON_NAME)):
-                return path
+    """Finds the game folder: first one with this addon installed, else the first that exists
+    (WoW Forever preferred)."""
+    candidates = [os.path.join(root, flavor) for flavor in WOW_FLAVORS for root in wow_install_roots()]
+    for path in candidates:
+        if os.path.isdir(os.path.join(path, "Interface", "AddOns", ADDON_NAME)):
+            return path
+    for path in candidates:
+        if os.path.isdir(path):
+            return path
     return None
+
+
+def bundled_addon_dir():
+    path = os.path.join(BASE_DIR, "addon", ADDON_NAME)
+    return path if os.path.isdir(path) else None
+
+
+def install_addon(wow_dir: str) -> bool:
+    """Copies the bundled addon into the game's AddOns folder if it's missing or different.
+    Keeps an existing Data.lua (downloaded prices). Returns True if anything was copied."""
+    src = bundled_addon_dir()
+    if not src:
+        return False
+    dst = os.path.join(wow_dir, "Interface", "AddOns", ADDON_NAME)
+    changed = []
+    for dirpath, _, filenames in os.walk(src):
+        rel = os.path.relpath(dirpath, src)
+        for name in filenames:
+            s = os.path.join(dirpath, name)
+            d = os.path.normpath(os.path.join(dst, rel, name))
+            if os.path.exists(d):
+                if name == "Data.lua" and rel == ".":
+                    continue
+                with open(s, "rb") as a, open(d, "rb") as b:
+                    if a.read() == b.read():
+                        continue
+            changed.append((s, d))
+    for s, d in changed:
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        shutil.copy2(s, d)
+    return bool(changed)
 
 
 # --------------------------------------------------------------------------- Lua parsing
@@ -204,8 +245,23 @@ def lua_string(s: str) -> str:
 
 # --------------------------------------------------------------------------- HTTP
 
-def http_json(url: str, payload=None, api_key: str = "", timeout: int = 60):
-    headers = {"Accept-Encoding": "gzip", "User-Agent": "AuctionAvatar-Companion/0.1"}
+def os_description() -> str:
+    if sys.platform == "darwin":
+        return f"macOS {platform.mac_ver()[0]} ({platform.machine()})".replace("macOS  ", "macOS ")
+    if sys.platform == "win32":
+        release = platform.release()
+        try:  # Windows 11 still reports release "10"; the build number tells them apart.
+            if release == "10" and int(platform.version().split(".")[2]) >= 22000:
+                release = "11"
+        except (IndexError, ValueError):
+            pass
+        return f"Windows {release} ({platform.machine()})"
+    return f"{platform.system()} {platform.release()} ({platform.machine()})"
+
+
+def http_json(url: str, payload=None, api_key: str = "", timeout: int = 60, extra_headers=None):
+    headers = {"Accept-Encoding": "gzip", "User-Agent": f"AuctionAvatar-Companion/{APP_VERSION}"}
+    headers.update(extra_headers or {})
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
@@ -231,10 +287,15 @@ class Companion:
         self.check_interval = int(config.get("check_interval_seconds", 10))
         self.data_lua = os.path.join(self.wow_dir, "Interface", "AddOns", ADDON_NAME, "Data.lua")
         self.mtimes: dict[str, float] = {}
+        self.upload_retry_at = 0.0
         self.state = {"uploaded": {}, "version": 0}
         if os.path.exists(STATE_PATH):
             with open(STATE_PATH, "r", encoding="utf-8") as f:
                 self.state.update(json.load(f))
+        if not self.state.get("install_id"):
+            self.state["install_id"] = uuid.uuid4().hex
+            self.save_state()
+        self.install_id = self.state["install_id"]
 
     def save_state(self) -> None:
         tmp = STATE_PATH + ".tmp"
@@ -243,11 +304,37 @@ class Companion:
         os.replace(tmp, STATE_PATH)
 
     # ---- upload
+    def saved_variables_files(self) -> list[str]:
+        return glob.glob(os.path.join(self.wow_dir, "WTF", "Account", "*", "SavedVariables", ADDON_NAME + ".lua"))
+
+    def realms_played(self) -> list[str]:
+        realms = set()
+        for path in self.saved_variables_files():
+            try:
+                db = parse_saved_variables(path).get("AuctionAvatarDB") or {}
+            except Exception:
+                continue
+            for section in ("seen", "scans"):
+                if isinstance(db.get(section), dict):
+                    realms.update(k for k in db[section] if isinstance(k, str))
+        return sorted(realms)[:20]
+
+    def ping(self) -> None:
+        """Usage report for the dashboard. Failures are ignored; it never blocks prices."""
+        try:
+            http_json(f"{self.server}/api/ping", {
+                "install_id": self.install_id,
+                "version": APP_VERSION,
+                "os": os_description(),
+                "realms": self.realms_played(),
+            }, timeout=15)
+        except Exception:
+            pass
+
     def check_uploads(self) -> None:
-        if not self.api_key:
+        if not self.api_key or time.time() < self.upload_retry_at:
             return
-        pattern = os.path.join(self.wow_dir, "WTF", "Account", "*", "SavedVariables", ADDON_NAME + ".lua")
-        for path in glob.glob(pattern):
+        for path in self.saved_variables_files():
             mtime = os.path.getmtime(path)
             if self.mtimes.get(path) == mtime:
                 continue
@@ -256,7 +343,6 @@ class Companion:
             except Exception as e:  # file may be mid-write; retry next tick
                 log(f"Couldn't read {path}: {e}")
                 continue
-            ok = True
             for realm_key, scan in (db.get("scans") or {}).items():
                 scanned_at = int(scan.get("scannedAt") or 0)
                 if scanned_at <= self.state["uploaded"].get(realm_key, 0) or not scan.get("data"):
@@ -264,21 +350,31 @@ class Companion:
                 try:
                     res = http_json(f"{self.server}/api/scans",
                                     {"realm_key": realm_key, "scanned_at": scanned_at, "data": scan["data"]},
-                                    api_key=self.api_key)
+                                    api_key=self.api_key, extra_headers={"X-Install-Id": self.install_id})
                     self.state["uploaded"][realm_key] = scanned_at
                     self.save_state()
                     log(f"Uploaded scan for {realm_key}: {res.get('items')} items")
                 except urllib.error.HTTPError as e:
-                    log(f"Upload failed for {realm_key}: HTTP {e.code} {e.read().decode(errors='replace')}")
-                    ok = e.code < 500 and e.code != 429  # retry server errors later
+                    detail = e.read().decode(errors="replace")
+                    if e.code == 429 or e.code >= 500:
+                        # Server busy or rate limited: try again in a while, not every few seconds.
+                        log(f"Upload for {realm_key} delayed (HTTP {e.code}); retrying in "
+                            f"{UPLOAD_RETRY_DELAY // 60} minutes.")
+                        self.upload_retry_at = time.time() + UPLOAD_RETRY_DELAY
+                        return
+                    # Rejected (bad key, invalid or too old scan): don't retry this scan.
+                    log(f"Upload rejected for {realm_key}: HTTP {e.code} {detail}")
+                    self.state["uploaded"][realm_key] = scanned_at
+                    self.save_state()
                 except Exception as e:
-                    log(f"Upload failed for {realm_key}: {e}")
-                    ok = False
-            if ok:
-                self.mtimes[path] = mtime
+                    log(f"Upload failed for {realm_key}: {e}; retrying in {UPLOAD_RETRY_DELAY // 60} minutes.")
+                    self.upload_retry_at = time.time() + UPLOAD_RETRY_DELAY
+                    return
+            self.mtimes[path] = mtime
 
     # ---- download
     def download(self) -> None:
+        self.ping()
         since = self.state.get("version", 0) if os.path.exists(self.data_lua) else 0
         try:
             res = http_json(f"{self.server}/api/prices?since={since}")
@@ -315,7 +411,9 @@ class Companion:
     def run(self) -> None:
         log(f"WoW folder: {self.wow_dir}")
         log(f"Server: {self.server}")
+        log(f"Version: {APP_VERSION}")
         log("Uploading: " + ("enabled" if self.api_key else "disabled (no api_key; download only)"))
+        log("Sends anonymous usage data (random ID, app version, OS, realm names). See README.txt.")
         next_download = 0.0
         while True:
             self.check_uploads()
@@ -328,7 +426,7 @@ class Companion:
 def main() -> None:
     if not os.path.exists(CONFIG_PATH):
         raise SystemExit(f"Missing {CONFIG_PATH}.\n"
-                         f"Download config.json from the Auction Avatar website and put it next to this app.")
+                         f"Download Auction Avatar again from the website; the download includes it.")
     with open(CONFIG_PATH, "r", encoding="utf-8") as f:
         config = json.load(f)
     if not config.get("server_url"):
@@ -336,11 +434,17 @@ def main() -> None:
     if not config.get("wow_dir"):
         found = detect_wow_dir()
         if not found:
-            raise SystemExit("Couldn't find your WoW folder with the Auction Avatar addon installed.\n"
-                             "Install the addon first, or set wow_dir in config.json to your game folder, e.g.\n"
-                             r"  C:\Program Files (x86)\World of Warcraft\_forever_" "\n"
+            raise SystemExit("Couldn't find your World of Warcraft folder.\n"
+                             "Open config.json in a text editor and set wow_dir to your game folder, e.g.\n"
+                             r"  C:\\Program Files (x86)\\World of Warcraft\\_forever_" "\n"
                              "  /Applications/World of Warcraft/_forever_")
         config["wow_dir"] = found
+    if not os.path.isdir(config["wow_dir"]):
+        raise SystemExit(f"WoW folder not found: {config['wow_dir']}\nCheck wow_dir in config.json.")
+
+    if install_addon(config["wow_dir"]):
+        log(f"Installed the Auction Avatar addon into {os.path.join(config['wow_dir'], 'Interface', 'AddOns')}")
+        log("If WoW is open, restart it so the addon shows up.")
     try:
         Companion(config).run()
     except KeyboardInterrupt:

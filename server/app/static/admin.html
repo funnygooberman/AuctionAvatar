@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<title>Dashboard · Auction Avatar</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9;
+    --surface-1: #ffffff;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --grid: #e7e7e7;
+    --baseline: #c2c2c2;
+    --border: rgba(11, 11, 11, 0.10);
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --good: #0aac23;
+    --warning: #fbb315;
+    --idle: #c2c2c2;
+    --hover: rgba(11, 11, 11, 0.04);
+    --accent: #4f46e5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b;
+      --surface-1: #191919;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --grid: #303030;
+      --baseline: #474747;
+      --border: rgba(255, 255, 255, 0.10);
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --idle: #474747;
+      --hover: rgba(255, 255, 255, 0.05);
+      --accent: #818cf8;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--page); color: var(--text-primary);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 24px 48px; }
+
+  header.top {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding: 20px 0;
+  }
+  .title { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 15px; }
+  .logo { width: 24px; height: 24px; border-radius: 7px; background: var(--accent); display: grid; place-items: center; color: var(--surface-1); }
+  .title span.sub { color: var(--text-secondary); font-weight: 450; }
+
+  .filters { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--surface-1); border: 1px solid var(--border); }
+  .seg button {
+    font: inherit; font-weight: 550; border: 0; cursor: pointer; padding: 5px 12px; border-radius: 6px;
+    background: transparent; color: var(--text-secondary);
+  }
+  .seg button[aria-pressed="true"] { background: var(--page); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--border); }
+  .updated { color: var(--text-secondary); font-size: 13px; }
+  .icon-btn {
+    font: inherit; cursor: pointer; border: 1px solid var(--border); background: var(--surface-1);
+    color: var(--text-primary); border-radius: 8px; padding: 5px 10px;
+  }
+  .icon-btn:hover { background: var(--hover); }
+
+  main.loading { opacity: .55; transition: opacity .15s; }
+
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+  .card h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .card .desc { margin: 2px 0 0; color: var(--text-secondary); font-size: 13px; }
+  .link-btn { font: inherit; font-size: 13px; color: var(--text-secondary); background: none; border: 0; cursor: pointer; padding: 2px 0; text-decoration: underline; text-underline-offset: 3px; }
+  .link-btn:hover { color: var(--text-primary); }
+
+  .grid { display: grid; gap: 16px; margin-bottom: 16px; }
+  .overview { grid-template-columns: minmax(260px, 1fr) 2fr; }
+  .two { grid-template-columns: 1fr 1fr; }
+
+  .hero .label { color: var(--text-secondary); font-size: 13px; }
+  .hero .value { font-size: 56px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.05; margin: 6px 0 4px; }
+  .hero .note { color: var(--text-secondary); font-size: 13px; }
+
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; padding: 0; overflow: hidden; }
+  .tile { padding: 18px 20px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .tile:nth-child(3n) { border-right: 0; }
+  .tile:nth-last-child(-n+3) { border-bottom: 0; }
+  .tile .label { color: var(--text-secondary); font-size: 13px; }
+  .tile .value { font-size: 24px; font-weight: 620; margin-top: 2px; }
+
+  .chart { position: relative; width: 100%; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .axis text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .gridline { stroke: var(--grid); stroke-width: 1; }
+  .baseline { stroke: var(--baseline); stroke-width: 1; }
+  .empty-chart { color: var(--text-secondary); padding: 48px 0; text-align: center; }
+
+  .legend { display: flex; gap: 16px; color: var(--text-secondary); font-size: 13px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+  .tooltip {
+    position: fixed; z-index: 20; pointer-events: none; min-width: 120px;
+    background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.12);
+  }
+  .tooltip .t-head { color: var(--text-secondary); margin-bottom: 4px; }
+  .tooltip .t-row { display: flex; align-items: center; gap: 8px; }
+  .tooltip .t-row b { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tooltip .t-row .k { width: 12px; height: 2px; border-radius: 1px; flex: none; }
+  .tooltip .t-row .n { color: var(--text-secondary); }
+
+  .bars { display: grid; gap: 10px; }
+  .bar-row { display: grid; grid-template-columns: minmax(90px, 34%) 1fr; align-items: center; gap: 12px; }
+  .bar-row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar-track { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .bar-fill { height: 16px; border-radius: 0 4px 4px 0; background: var(--series-1); min-width: 2px; }
+  .bar-row:hover .bar-fill { filter: brightness(1.12); }
+  .bar-val { font-variant-numeric: tabular-nums; color: var(--text-primary); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  th { color: var(--text-secondary); font-weight: 600; font-size: 12px; white-space: nowrap; }
+  th[data-sort] { cursor: pointer; user-select: none; }
+  th[data-sort]:hover { color: var(--text-primary); }
+  th .arrow { opacity: .7; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:hover td { background: var(--hover); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; font-size: 12px; }
+  .muted { color: var(--text-secondary); }
+  .badge { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-secondary); }
+  .status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .status i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .realm-list { color: var(--text-secondary); max-width: 280px; }
+  .table-scroll { overflow-x: auto; }
+  .table-tools { display: flex; gap: 12px; align-items: center; }
+  .search {
+    height: 32px; width: 220px; padding: 0 10px; border-radius: 8px; font: inherit;
+    border: 1px solid var(--border); background: var(--page); color: var(--text-primary);
+  }
+  .data-table { margin-top: 14px; max-height: 260px; overflow: auto; }
+  .empty-row td { text-align: center; color: var(--text-secondary); padding: 28px; }
+  .error { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; margin-bottom: 16px; }
+
+  @media (max-width: 900px) {
+    .overview, .two { grid-template-columns: 1fr; }
+    .tiles { grid-template-columns: repeat(2, 1fr); }
+    .tile:nth-child(3n) { border-right: 1px solid var(--border); }
+    .tile:nth-child(2n) { border-right: 0; }
+    .tile:nth-last-child(-n+3) { border-bottom: 1px solid var(--border); }
+    .tile:nth-last-child(-n+2) { border-bottom: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="title">
+      <span class="logo" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg></span>
+      Auction Avatar <span class="sub">Dashboard</span>
+    </div>
+    <div class="filters">
+      <div class="seg" role="group" aria-label="Date range">
+        <button data-days="7" aria-pressed="false">Last 7 days</button>
+        <button data-days="30" aria-pressed="true">Last 30 days</button>
+        <button data-days="90" aria-pressed="false">Last 90 days</button>
+      </div>
+      <span class="updated" id="updated"></span>
+      <button class="icon-btn" id="refresh" title="Refresh">Refresh</button>
+    </div>
+  </header>
+
+  <div class="error" id="error" hidden></div>
+
+  <main id="main">
+    <div class="grid overview">
+      <div class="card hero">
+        <div class="label">Active players, last 7 days</div>
+        <div class="value" id="hero">–</div>
+        <div class="note" id="hero-note">Players whose companion app checked in at least once.</div>
+      </div>
+      <div class="card tiles">
+        <div class="tile"><div class="label">Active in last 24 hours</div><div class="value" data-kpi="active_24h">–</div></div>
+        <div class="tile"><div class="label" data-range-label="New players">New players</div><div class="value" data-kpi="new_range">–</div></div>
+        <div class="tile"><div class="label">All-time players</div><div class="value" data-kpi="total_installs">–</div></div>
+        <div class="tile"><div class="label" data-range-label="Scans uploaded">Scans uploaded</div><div class="value" data-kpi="scans_range">–</div></div>
+        <div class="tile"><div class="label" data-range-label="Downloads">Downloads</div><div class="value" data-kpi="downloads_range">–</div></div>
+        <div class="tile"><div class="label">Realms with fresh prices</div><div class="value" data-kpi="realms_fresh">–</div></div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Daily active players</h2><p class="desc">Players whose app checked in each day (UTC). Today is still in progress.</p></div>
+          <button class="link-btn" data-table-toggle="active-table">Show table</button>
+        </div>
+        <div class="chart" id="active-chart"></div>
+        <div class="data-table" id="active-table" hidden></div>
+      </div>
+    </div>
+
+    <div class="grid two">
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Downloads per day</h2><p class="desc">From the website, by platform.</p></div>
+          <button class="link-btn" data-table-toggle="downloads-table">Show table</button>
+        </div>
+        <div class="legend" id="downloads-legend" style="margin-bottom:10px">
+          <span><i style="background:var(--series-1)"></i>Windows</span>
+          <span><i style="background:var(--series-2)"></i>Mac</span>
+        </div>
+        <div class="chart" id="downloads-chart"></div>
+        <div class="data-table" id="downloads-table" hidden></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Scans uploaded per day</h2><p class="desc">Full AH scans sent in by players.</p></div>
+          <button class="link-btn" data-table-toggle="scans-table">Show table</button>
+        </div>
+        <div class="chart" id="scans-chart"></div>
+        <div class="data-table" id="scans-table" hidden></div>
+      </div>
+    </div>
+
+    <div class="grid two">
+      <div class="card">
+        <div class="card-head"><div><h2>Operating system</h2><p class="desc">Active players in this period.</p></div></div>
+        <div class="bars" id="os-bars"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div><h2>App version</h2><p class="desc">Active players in this period.</p></div></div>
+        <div class="bars" id="version-bars"></div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-head"><div><h2>Realms</h2><p class="desc">Where players log in and scan, in this period.</p></div></div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Realm</th><th>Faction</th><th class="num">Players</th><th class="num">Scans</th><th>Last scan</th></tr></thead>
+            <tbody id="realm-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Players</h2><p class="desc" id="players-desc">Everyone active in this period. IDs are random and made on each player's computer.</p></div>
+          <div class="table-tools"><input class="search" id="player-search" type="search" placeholder="Search OS, version, realm" aria-label="Search players"></div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr>
+              <th data-sort="install_id">Player</th>
+              <th data-sort="os">OS</th>
+              <th data-sort="version">Version</th>
+              <th>Realms</th>
+              <th class="num" data-sort="days_active">Days active</th>
+              <th class="num" data-sort="scans">Scans</th>
+              <th data-sort="first_seen">First seen</th>
+              <th data-sort="last_seen">Last seen <span class="arrow">↓</span></th>
+            </tr></thead>
+            <tbody id="player-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="tooltip" id="tooltip" hidden></div>
+
+<script>
+  "use strict";
+  let data = null;
+  let days = 30;
+  let sort = { key: "last_seen", dir: -1 };
+
+  const $ = sel => document.querySelector(sel);
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const SVG = "http://www.w3.org/2000/svg";
+  const svgEl = (tag, attrs) => {
+    const e = document.createElementNS(SVG, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  };
+
+  // ---------- formatting
+  const fmt = n => n >= 10000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, "") + "K" : n.toLocaleString();
+  const dayLabel = d => new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+  const todayUTC = () => new Date().toISOString().slice(0, 10);
+  const dayTip = d => dayLabel(d) + (d === todayUTC() ? " (today, so far)" : "");
+  function ago(ts) {
+    if (!ts) return "–";
+    const s = Math.max(0, Date.now() / 1000 - ts);
+    if (s < 120) return "just now";
+    if (s < 3600) return Math.floor(s / 60) + " min ago";
+    if (s < 86400) return Math.floor(s / 3600) + " h ago";
+    const d = Math.floor(s / 86400);
+    return d === 1 ? "yesterday" : d + " days ago";
+  }
+  const dateOnly = ts => new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  function splitRealm(key) {
+    const i = key.lastIndexOf("-");
+    return i > 0 ? [key.slice(0, i), key.slice(i + 1)] : [key, ""];
+  }
+  // Top of the y-axis: 4 equal steps of a round, whole-number size (1, 2, 5, 10, 15, 20, 25...).
+  function niceMax(v) {
+    const raw = Math.max(1, v) / 4;
+    const p = Math.pow(10, Math.floor(Math.log10(raw)));
+    for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) {
+      const step = m * p;
+      if (step >= raw && Number.isInteger(step)) return Math.max(4, step * 4);
+    }
+    return 40 * p;
+  }
+
+  // ---------- tooltip
+  const tip = $("#tooltip");
+  function showTip(evt, head, rows) {
+    tip.textContent = "";
+    tip.appendChild(el("div", "t-head", head));
+    for (const r of rows) {
+      const row = el("div", "t-row");
+      if (r.color) { const k = el("span", "k"); k.style.background = r.color; row.appendChild(k); }
+      row.appendChild(el("b", null, r.value));
+      row.appendChild(el("span", "n", r.name));
+      tip.appendChild(row);
+    }
+    tip.hidden = false;
+    const pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = evt.clientX + pad, y = evt.clientY - h - pad;
+    if (x + w > window.innerWidth - 8) x = evt.clientX - w - pad;
+    if (y < 8) y = evt.clientY + pad;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }
+  const hideTip = () => { tip.hidden = true; };
+
+  // ---------- shared axes
+  function frame(container, height) {
+    container.textContent = "";
+    const width = Math.max(280, container.clientWidth);
+    const m = { l: 36, r: 12, t: 10, b: 26 };
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img" });
+    container.appendChild(svg);
+    return { svg, width, height, m, pw: width - m.l - m.r, ph: height - m.t - m.b };
+  }
+  function yAxis(f, max) {
+    const g = svgEl("g", { class: "axis" });
+    for (let i = 0; i <= 4; i++) {
+      const v = max * i / 4, y = f.m.t + f.ph - f.ph * i / 4;
+      if (i > 0) g.appendChild(svgEl("line", { class: "gridline", x1: f.m.l, x2: f.width - f.m.r, y1: y, y2: y }));
+      const t = svgEl("text", { x: f.m.l - 8, y: y + 4, "text-anchor": "end" });
+      t.textContent = fmt(Math.round(v));
+      g.appendChild(t);
+    }
+    g.appendChild(svgEl("line", { class: "baseline", x1: f.m.l, x2: f.width - f.m.r, y1: f.m.t + f.ph, y2: f.m.t + f.ph }));
+    f.svg.appendChild(g);
+  }
+  function xAxis(f, labels, xOf) {
+    const g = svgEl("g", { class: "axis" });
+    const n = labels.length, every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(f.pw / 70))));
+    for (let i = n - 1; i >= 0; i -= every) {
+      const t = svgEl("text", { x: xOf(i), y: f.height - 6, "text-anchor": i === 0 ? "start" : i === n - 1 ? "end" : "middle" });
+      t.textContent = dayLabel(labels[i]);
+      g.appendChild(t);
+    }
+    f.svg.appendChild(g);
+  }
+
+  // ---------- line chart (single series)
+  function lineChart(container, rows, key, name) {
+    const f = frame(container, 240);
+    const vals = rows.map(r => r[key]);
+    const max = niceMax(Math.max(...vals, 0));
+    const n = rows.length;
+    const xOf = i => f.m.l + (n === 1 ? f.pw / 2 : f.pw * i / (n - 1));
+    const yOf = v => f.m.t + f.ph - f.ph * v / max;
+    yAxis(f, max);
+    xAxis(f, rows.map(r => r.day), xOf);
+    f.svg.setAttribute("aria-label", `${name} per day. Latest: ${vals[n - 1]}.`);
+
+    const pts = vals.map((v, i) => `${xOf(i)},${yOf(v)}`);
+    f.svg.appendChild(svgEl("path", {
+      d: `M${xOf(0)},${yOf(0)} L${pts.join(" L")} L${xOf(n - 1)},${yOf(0)} Z`,
+      fill: "var(--series-1)", "fill-opacity": 0.1, stroke: "none",
+    }));
+    f.svg.appendChild(svgEl("path", {
+      d: `M${pts.join(" L")}`, fill: "none", stroke: "var(--series-1)", "stroke-width": 2,
+      "stroke-linejoin": "round", "stroke-linecap": "round",
+    }));
+    // End dot + end value (the one direct label)
+    const lx = xOf(n - 1), ly = yOf(vals[n - 1]);
+    f.svg.appendChild(svgEl("circle", { cx: lx, cy: ly, r: 4, fill: "var(--series-1)", stroke: "var(--surface-1)", "stroke-width": 2 }));
+    const endLabel = svgEl("text", { x: lx - 8, y: ly - 10, "text-anchor": "end", fill: "var(--text-primary)", "font-size": 12, "font-weight": 600 });
+    endLabel.textContent = fmt(vals[n - 1]);
+    f.svg.appendChild(endLabel);
+
+    // Crosshair
+    const cross = svgEl("line", { class: "baseline", y1: f.m.t, y2: f.m.t + f.ph, visibility: "hidden" });
+    const dot = svgEl("circle", { r: 4, fill: "var(--series-1)", stroke: "var(--surface-1)", "stroke-width": 2, visibility: "hidden" });
+    f.svg.append(cross, dot);
+    const hit = svgEl("rect", { x: f.m.l, y: f.m.t, width: f.pw, height: f.ph, fill: "transparent" });
+    f.svg.appendChild(hit);
+    hit.addEventListener("pointermove", evt => {
+      const box = f.svg.getBoundingClientRect();
+      const x = (evt.clientX - box.left) * (f.width / box.width);
+      const i = Math.max(0, Math.min(n - 1, Math.round((x - f.m.l) / (f.pw / Math.max(1, n - 1)))));
+      cross.setAttribute("x1", xOf(i)); cross.setAttribute("x2", xOf(i)); cross.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", xOf(i)); dot.setAttribute("cy", yOf(vals[i])); dot.setAttribute("visibility", "visible");
+      showTip(evt, dayTip(rows[i].day), [{ value: fmt(vals[i]), name, color: "var(--series-1)" }]);
+    });
+    hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); });
+  }
+
+  // ---------- column chart (stacked when more than one series)
+  function columnChart(container, rows, series) {
+    const f = frame(container, 220);
+    const totals = rows.map(r => series.reduce((s, x) => s + r[x.key], 0));
+    const max = niceMax(Math.max(...totals, 0));
+    const n = rows.length, band = f.pw / n;
+    const bw = Math.max(2, Math.min(24, band * 0.6));
+    const xOf = i => f.m.l + band * i + band / 2;
+    const hOf = v => f.ph * v / max;
+    yAxis(f, max);
+    xAxis(f, rows.map(r => r.day), xOf);
+    f.svg.setAttribute("aria-label", series.map(s => s.name).join(" and ") + " per day.");
+    const base = f.m.t + f.ph;
+
+    rows.forEach((r, i) => {
+      const g = svgEl("g", {});
+      let y = base;
+      const parts = series.map(s => ({ s, v: r[s.key] })).filter(p => p.v > 0);
+      parts.forEach((p, j) => {
+        const h = hOf(p.v);
+        const top = j === parts.length - 1;
+        const gap = j > 0 ? 2 : 0;           // 2px surface gap between stacked segments
+        const segH = Math.max(1, h - gap);
+        const x0 = xOf(i) - bw / 2, y0 = y - h;
+        if (top) {
+          const rr = Math.min(4, segH, bw / 2);
+          g.appendChild(svgEl("path", {
+            d: `M${x0},${y0 + segH} V${y0 + rr} Q${x0},${y0} ${x0 + rr},${y0} H${x0 + bw - rr} Q${x0 + bw},${y0} ${x0 + bw},${y0 + rr} V${y0 + segH} Z`,
+            fill: p.s.color,
+          }));
+        } else {
+          g.appendChild(svgEl("rect", { x: x0, y: y0, width: bw, height: segH, fill: p.s.color }));
+        }
+        y -= h;
+      });
+      const hit = svgEl("rect", { x: f.m.l + band * i, y: f.m.t, width: band, height: f.ph, fill: "transparent" });
+      hit.addEventListener("pointermove", evt => {
+        g.style.filter = "brightness(1.12)";
+        const rowsOut = series.map(s => ({ value: fmt(r[s.key]), name: s.name, color: s.color }));
+        if (series.length > 1) rowsOut.push({ value: fmt(totals[i]), name: "Total" });
+        showTip(evt, dayTip(r.day), rowsOut);
+      });
+      hit.addEventListener("pointerleave", () => { g.style.filter = ""; hideTip(); });
+      f.svg.append(g, hit);
+    });
+  }
+
+  function dataTable(container, rows, cols) {
+    container.textContent = "";
+    const t = el("table"), head = el("tr");
+    cols.forEach(c => head.appendChild(el("th", c.num ? "num" : null, c.name)));
+    t.appendChild(el("thead")).appendChild(head);
+    const body = t.appendChild(el("tbody"));
+    [...rows].reverse().forEach(r => {
+      const tr = el("tr");
+      cols.forEach(c => tr.appendChild(el("td", c.num ? "num" : null, c.get(r))));
+      body.appendChild(tr);
+    });
+    container.appendChild(t);
+  }
+
+  function hbars(container, items) {
+    container.textContent = "";
+    if (!items.length) { container.appendChild(el("div", "muted", "No data yet.")); return; }
+    const total = items.reduce((s, x) => s + x.count, 0);
+    const max = Math.max(...items.map(x => x.count));
+    const shown = items.length > 6 ? [...items.slice(0, 5), { label: "Other", count: items.slice(5).reduce((s, x) => s + x.count, 0) }] : items;
+    for (const it of shown) {
+      const row = el("div", "bar-row");
+      row.tabIndex = 0;
+      const name = el("div", "name", it.label);
+      name.title = it.label;
+      const track = el("div", "bar-track");
+      const fill = el("div", "bar-fill");
+      fill.style.width = `calc(${(it.count / max) * 100}% - 48px)`;
+      track.append(fill, el("span", "bar-val", fmt(it.count)));
+      row.append(name, track);
+      const share = Math.round((it.count / total) * 100);
+      const show = evt => showTip(evt, it.label, [{ value: fmt(it.count), name: `players · ${share}%`, color: "var(--series-1)" }]);
+      row.addEventListener("pointermove", show);
+      row.addEventListener("pointerleave", hideTip);
+      container.appendChild(row);
+    }
+  }
+
+  function statusCell(ts) {
+    const span = el("span", "status");
+    const i = el("i");
+    const h = (Date.now() / 1000 - (ts || 0)) / 3600;
+    i.style.background = h < 24 ? "var(--good)" : h < 24 * 7 ? "var(--warning)" : "var(--idle)";
+    span.append(i, document.createTextNode(ago(ts)));
+    return span;
+  }
+
+  // ---------- render
+  function render() {
+    const k = data.kpis;
+    $("#hero").textContent = fmt(k.active_7d);
+    $("#hero-note").textContent = `${fmt(k.active_range)} active in the last ${data.days} days. Counts players whose app checked in.`;
+    document.querySelectorAll("[data-kpi]").forEach(e => { e.textContent = fmt(k[e.dataset.kpi]); });
+    document.querySelectorAll("[data-range-label]").forEach(e => { e.textContent = `${e.dataset.rangeLabel}, last ${data.days} days`; });
+    $("#updated").textContent = "Updated " + new Date(data.generated_at * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+    const daily = data.daily;
+    const hasActivity = daily.some(r => r.active > 0);
+    if (hasActivity) lineChart($("#active-chart"), daily, "active", "active players");
+    else { $("#active-chart").textContent = ""; $("#active-chart").appendChild(el("div", "empty-chart", "No player check-ins yet. They appear once players run the new app.")); }
+    dataTable($("#active-table"), daily, [
+      { name: "Day", get: r => dayLabel(r.day) }, { name: "Active players", num: true, get: r => fmt(r.active) }, { name: "New players", num: true, get: r => fmt(r.new) },
+    ]);
+
+    columnChart($("#downloads-chart"), daily, [
+      { key: "windows", name: "Windows", color: "var(--series-1)" },
+      { key: "mac", name: "Mac", color: "var(--series-2)" },
+    ]);
+    dataTable($("#downloads-table"), daily, [
+      { name: "Day", get: r => dayLabel(r.day) }, { name: "Windows", num: true, get: r => fmt(r.windows) },
+      { name: "Mac", num: true, get: r => fmt(r.mac) }, { name: "Total", num: true, get: r => fmt(r.windows + r.mac) },
+    ]);
+
+    columnChart($("#scans-chart"), daily, [{ key: "scans", name: "scans", color: "var(--series-1)" }]);
+    dataTable($("#scans-table"), daily, [{ name: "Day", get: r => dayLabel(r.day) }, { name: "Scans", num: true, get: r => fmt(r.scans) }]);
+
+    hbars($("#os-bars"), data.os);
+    hbars($("#version-bars"), data.versions);
+
+    const rb = $("#realm-rows");
+    rb.textContent = "";
+    if (!data.realms.length) {
+      const tr = el("tr", "empty-row"); const td = el("td", null, "No realm activity in this period."); td.colSpan = 5; tr.appendChild(td); rb.appendChild(tr);
+    }
+    for (const r of data.realms) {
+      const [realm, faction] = splitRealm(r.realm_key);
+      const tr = el("tr");
+      tr.append(el("td", null, realm), el("td", "muted", faction), el("td", "num", fmt(r.players)), el("td", "num", fmt(r.scans)));
+      const last = el("td");
+      if (r.last_scan) last.appendChild(statusCell(r.last_scan)); else last.appendChild(el("span", "muted", "Never"));
+      tr.appendChild(last);
+      rb.appendChild(tr);
+    }
+    renderPlayers();
+  }
+
+  function renderPlayers() {
+    const q = $("#player-search").value.trim().toLowerCase();
+    const weekAgo = Date.now() / 1000 - 7 * 86400;
+    let rows = data.players.filter(p => !q ||
+      p.os.toLowerCase().includes(q) || p.version.toLowerCase().includes(q) ||
+      p.install_id.includes(q) || p.realms.some(r => r.toLowerCase().includes(q)));
+    rows.sort((a, b) => {
+      const x = a[sort.key], y = b[sort.key];
+      return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * sort.dir;
+    });
+    $("#players-desc").textContent = `${data.players.length} active in the last ${data.days} days${q ? `, ${rows.length} shown` : ""}. IDs are random and made on each player's computer.`;
+
+    const body = $("#player-rows");
+    body.textContent = "";
+    if (!rows.length) {
+      const tr = el("tr", "empty-row"); const td = el("td", null, data.players.length ? "No players match." : "No players yet."); td.colSpan = 8; tr.appendChild(td); body.appendChild(tr);
+      return;
+    }
+    for (const p of rows.slice(0, 500)) {
+      const tr = el("tr");
+      const id = el("td");
+      const code = el("span", "mono", p.install_id.slice(0, 8));
+      code.title = p.install_id;
+      id.appendChild(code);
+      if (p.first_seen >= weekAgo) id.appendChild(el("span", "badge", "New"));
+      const realms = el("td", "realm-list", p.realms.length ? p.realms.slice(0, 3).join(", ") + (p.realms.length > 3 ? ` +${p.realms.length - 3}` : "") : "–");
+      if (p.realms.length) realms.title = p.realms.join("\n");
+      const last = el("td"); last.appendChild(statusCell(p.last_seen));
+      tr.append(id, el("td", null, p.os), el("td", null, p.version), realms,
+        el("td", "num", fmt(p.days_active)), el("td", "num", fmt(p.scans)),
+        el("td", "muted", dateOnly(p.first_seen)), last);
+      body.appendChild(tr);
+    }
+  }
+
+  // ---------- data loading
+  async function load() {
+    $("#main").classList.add("loading");
+    try {
+      // Build the URL without any user:password@ part (browsers refuse those in fetch);
+      // the browser still sends the login it already has for this site.
+      const url = new URL(`api/summary?days=${days}`, location.href);
+      url.username = ""; url.password = "";
+      const res = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      data = await res.json();
+      $("#error").hidden = true;
+      render();
+    } catch (e) {
+      $("#error").hidden = false;
+      $("#error").textContent = "Couldn't load dashboard data (" + e.message + "). Try refreshing.";
+    } finally {
+      $("#main").classList.remove("loading");
+    }
+  }
+
+  document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
+    days = Number(b.dataset.days);
+    document.querySelectorAll(".seg button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    load();
+  }));
+  $("#refresh").addEventListener("click", load);
+  $("#player-search").addEventListener("input", () => data && renderPlayers());
+  document.querySelectorAll("th[data-sort]").forEach(th => th.addEventListener("click", () => {
+    const key = th.dataset.sort;
+    sort = { key, dir: sort.key === key ? -sort.dir : (["install_id", "os", "version"].includes(key) ? 1 : -1) };
+    document.querySelectorAll("th .arrow").forEach(a => a.remove());
+    const a = el("span", "arrow", sort.dir > 0 ? " ↑" : " ↓");
+    th.appendChild(a);
+    renderPlayers();
+  }));
+  document.querySelectorAll("[data-table-toggle]").forEach(btn => btn.addEventListener("click", () => {
+    const t = document.getElementById(btn.dataset.tableToggle);
+    t.hidden = !t.hidden;
+    btn.textContent = t.hidden ? "Show table" : "Hide table";
+  }));
+  let resizeTimer;
+  window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => data && render(), 150); });
+  setInterval(load, 5 * 60 * 1000);
+  load();
+</script>
+</body>
+</html>

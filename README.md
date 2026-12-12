@@ -22,11 +22,13 @@ uses a small companion program that runs next to the game and moves data through
 
 ---
 
-## 1. Install the addon
+## 1. The addon
 
-1. Copy `addon/AuctionAvatar` into your game's AddOns folder, for example
-   `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\AuctionAvatar`.
-2. **Check the interface version.** In game, type `/dump select(4, GetBuildInfo())`. If that number
+Players don't install it by hand: the companion app copies it into WoW (see section 3). To install
+it manually, copy `addon/AuctionAvatar` into
+`C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\`.
+
+**Check the interface version** after a WoW patch. In game, type `/dump select(4, GetBuildInfo())`. If that number
    isn't on the `## Interface:` line in `AuctionAvatar.toc`, add it. Otherwise the addon shows as
    "out of date".
 
@@ -48,8 +50,9 @@ In game:
    ```bash
    git clone <your repo> aps && cd aps/server     # or scp the server folder up
    cp .env.example .env
-   openssl rand -hex 32                           # paste the result into UPLOAD_API_KEYS in .env
-   nano .env                                      # set DOMAIN and UPLOAD_API_KEYS
+   openssl rand -hex 16                           # paste into PUBLIC_UPLOAD_KEY in .env
+   openssl rand -hex 32                           # paste into UPLOAD_API_KEYS in .env
+   nano .env                                      # set DOMAIN and both keys
    docker compose up -d --build
    ```
 4. Check it: open `https://prices.yourdomain.com`. You should see the website.
@@ -58,9 +61,10 @@ The database is stored in `server/data/prices.db` on the droplet. Back it up if 
 
 ### The website
 
-The server's home page lets players download the addon and companion app, gives setup steps for
-Windows and Mac, offers a `config.json` already pointed at your server, and lists which realms have
-price data.
+The server's home page has one download each for Windows and Mac, setup steps, and a list of
+realms with price data. Each download is a zip containing the companion app, the addon, and a
+readme. The server adds a `config.json` to the zip as it's downloaded, already filled in with your
+server's address and the shared upload key, so players don't need to edit anything.
 
 ### Publishing a new version for download
 
@@ -72,8 +76,9 @@ so you don't need a Mac to build the Mac app.
    git tag v0.2.0
    git push origin v0.2.0
    ```
-   GitHub builds the addon zip, the Windows companion, and the Apple Silicon Mac companion (about
-   5 minutes, under the repo's **Actions** tab). It then publishes them as a **Release**.
+   GitHub builds `AuctionAvatar-Windows.zip`, `AuctionAvatar-macOS-arm64.zip` (Apple Silicon), and
+   an addon-only zip, in about 5 minutes (see the repo's **Actions** tab). It then publishes them as
+   a **Release**.
 2. On the droplet, copy them onto the website:
    ```bash
    cd aps/server && ./fetch-downloads.sh
@@ -84,24 +89,73 @@ so you don't need a Mac to build the Mac app.
 The download buttons stay greyed out until the files are there.
 
 **Who can do what:**
-- **Download** (`GET /api/prices`) is public, so any addon user can fetch prices.
-- **Upload** needs a key from `UPLOAD_API_KEYS`. Give keys only to people you trust to scan.
-  Use comma-separated keys to give each scanner their own.
+- **Download** (`GET /api/prices`) is public.
+- **Upload** works for every player. Their `config.json` contains `PUBLIC_UPLOAD_KEY`.
+  - That key ships inside every download, so treat it as public. It keeps out random bots, not
+    determined people.
+  - The server protects itself instead. Each IP address gets `UPLOADS_PER_HOUR_PER_IP` uploads
+    (default 6). Impossible prices, quantities and item IDs are dropped, and so are scans older
+    than 2 days or from the future.
+  - Each upload is logged in the `scans` table with an anonymous uploader ID: a hash of the IP
+    address, not the address itself.
+  - If the key gets abused, change `PUBLIC_UPLOAD_KEY` in `.env` and restart. Downloads made
+    after that contain the new key.
+- **Your own keys** (`UPLOAD_API_KEYS`) skip the rate limit. Never give them out.
 
 Prices are stored per **realm and faction**. Items not seen in any scan for `MAX_AGE_DAYS`
 (default 14) are left out of downloads.
 
+## Usage dashboard
+
+A private dashboard on its own domain shows how many people use Auction Avatar and how:
+- active players (24 hours, 7 days, and the selected period), new players, and all-time players;
+- downloads per day by platform, and scans uploaded per day;
+- operating systems and app versions in use;
+- realms players log into and scan;
+- a searchable list of players: when each was first and last seen, days active, scans
+  uploaded, OS, app version, and realms.
+
+**Setup on the droplet:**
+1. In Cloudflare, add an `A` record for the dashboard, for example `dashboard` pointing at the
+   droplet's IP.
+2. In `.env`, set `ADMIN_DOMAIN` (for example `dashboard.funnygoob.dev`) and `ADMIN_PASSWORD`.
+   Generate the password with `openssl rand -base64 24`.
+3. Run `docker compose up -d --build`. Open `https://<ADMIN_DOMAIN>` and log in as `admin` with
+   that password.
+
+The public site returns 404 for `/admin`, so the dashboard is only reachable on its own domain.
+With no `ADMIN_PASSWORD`, the dashboard is turned off.
+
+**What's collected:** the companion sends a check-in every 5 minutes with:
+- a random install ID, made on the player's computer and not tied to any account;
+- the app version and operating system;
+- the realm and faction names the player has logged into.
+
+Website downloads are counted per platform per day. IP addresses are only stored as salted
+hashes, used to limit uploads and fake installs; the hash can't be turned back into the address.
+No character names, account names or raw IP addresses are stored. One computer can create at most
+`NEW_INSTALLS_PER_IP_PER_DAY` (default 5) new installs a day, so the counts can't easily be
+inflated.
+
+Players who used the companion before v0.4.0 don't check in, so they only show up after they
+update.
+
 ## 3. Run the companion app (every user)
 
-Players should follow the steps on the website: download the companion for Windows or Mac, plus
-`config.json`, and put them in the same folder.
+Players download the zip for their system, unzip it, and run `AuctionAvatar.exe` on Windows or
+`AuctionAvatar` on Mac. On start, the app:
+1. finds the WoW folder, preferring `_forever_`;
+2. copies the bundled addon into `Interface/AddOns`, if it's missing or out of date;
+3. uploads the player's scans and downloads everyone's prices.
 
-`config.json` settings:
-- `server_url`: your server. It's already filled in when downloaded from the website.
-- `wow_dir`: leave empty to find it automatically. It searches the usual install locations on
-  Windows and `/Applications/World of Warcraft` on Mac, for a game folder that has the addon
-  installed. Otherwise set it to the game folder, for example `...\World of Warcraft\_forever_`.
-- `api_key`: **leave empty for normal users.** Only scanners need an upload key.
+`config.json` settings, all filled in by the website:
+- `server_url`: your server.
+- `api_key`: the shared upload key.
+- `wow_dir`: empty means find it automatically. It searches the usual install folders on Windows,
+  and `/Applications/World of Warcraft` on Mac. Set it by hand if WoW is installed somewhere else.
+
+If an upload is rate limited or the server is down, the app waits 10 minutes before trying
+again.
 
 It downloads new prices every 5 minutes and rewrites `Data.lua`. The addon loads that file on
 login, or when you `/reload`.
