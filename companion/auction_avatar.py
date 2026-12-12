@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import zipfile
@@ -302,6 +303,34 @@ def http_json(url: str, payload=None, api_key: str = "", timeout: int = 60, extr
         if resp.headers.get("Content-Encoding") == "gzip":
             body = gzip.decompress(body)
         return json.loads(body.decode("utf-8"))
+
+
+# --------------------------------------------------------------------------- Server address
+
+def follow_server_move(config: dict) -> None:
+    """If the server says it has a new main address, saves it to config.json and uses it.
+    The old address keeps working, so any failure here just leaves things as they are."""
+    current = config["server_url"].rstrip("/")
+    try:
+        new = (http_json(f"{current}/api/downloads", timeout=20).get("server_url") or "").rstrip("/")
+        if not new or new == current:
+            return
+        new_parts, cur_parts = urllib.parse.urlsplit(new), urllib.parse.urlsplit(current)
+        if new_parts.scheme not in ("https", cur_parts.scheme) or not new_parts.netloc:
+            return  # never move from HTTPS to plain HTTP
+        if not http_json(f"{new}/health", timeout=20).get("ok"):
+            return
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            on_disk = json.load(f)  # only change server_url; keep the rest as the player left it
+        on_disk["server_url"] = new
+        tmp = CONFIG_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(on_disk, f, indent=2)
+        os.replace(tmp, CONFIG_PATH)
+    except Exception:
+        return
+    config["server_url"] = new
+    log(f"The server moved to {new}; config.json is updated.")
 
 
 # --------------------------------------------------------------------------- Self-update
@@ -592,6 +621,7 @@ def main() -> None:
         raise SystemExit(f"WoW folder not found: {config['wow_dir']}\nCheck wow_dir in config.json.")
 
     cleanup_after_update()
+    follow_server_move(config)
     if config.get("auto_update", True) is not False:
         check_for_update(config["server_url"].rstrip("/"))  # restarts the app if it updated
 

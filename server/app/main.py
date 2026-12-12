@@ -306,7 +306,9 @@ def list_downloads():
             elif os.path.isfile(path) and not name.startswith("."):
                 st = os.stat(path)
                 files.append({"name": name, "size": st.st_size, "modified": int(st.st_mtime)})
-    return {"version": version, "files": files}
+    # The address companions should use. When it's set and differs from the one a companion has
+    # saved, the companion switches to it (see follow_server_move in the companion).
+    return {"version": version, "files": files, "server_url": PUBLIC_URL or None}
 
 
 @app.post("/api/scans")
