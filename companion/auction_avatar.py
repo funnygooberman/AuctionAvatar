@@ -1,4 +1,4 @@
-"""Auction Avatar companion app.
+"""Auction Avatar companion app, for WoW: Forever only.
 
 WoW addons can't use the internet, so this runs alongside the game and:
   * Installs/updates the addon from the bundled addon/AuctionAvatar folder, if present.
@@ -145,7 +145,12 @@ def save_config(updates: dict) -> None:
     os.replace(tmp, CONFIG_PATH)
 
 
-WOW_FLAVORS = ["_forever_", "_classic_era_", "_anniversary_", "_classic_", "_retail_"]
+# Auction Avatar is for WoW: Forever only: the addon goes into its folder and nowhere else.
+FOREVER_FOLDER = "_forever_"
+
+
+def is_forever_dir(path: str) -> bool:
+    return os.path.basename(os.path.normpath(path)).lower() == FOREVER_FOLDER
 
 
 def wow_install_roots() -> list[str]:
@@ -161,9 +166,8 @@ def wow_install_roots() -> list[str]:
 
 
 def detect_wow_dir():
-    """Finds the game folder: first one with this addon installed, else the first that exists
-    (WoW Forever preferred)."""
-    candidates = [os.path.join(root, flavor) for flavor in WOW_FLAVORS for root in wow_install_roots()]
+    """Finds WoW: Forever's folder: first one with this addon installed, else the first that exists."""
+    candidates = [os.path.join(root, FOREVER_FOLDER) for root in wow_install_roots()]
     for path in candidates:
         if os.path.isdir(os.path.join(path, "Interface", "AddOns", ADDON_NAME)):
             return path
@@ -179,17 +183,16 @@ def looks_like_game_folder(path: str) -> bool:
 
 
 def resolve_wow_dir(path: str):
-    """Turns a folder the player picked into the game folder (like .../_classic_era_), or None.
-    Accepts the game folder itself, the World of Warcraft folder above it, or Interface/AddOns."""
+    """Turns a folder the player picked into WoW: Forever's folder (.../_forever_), or None.
+    Accepts that folder itself, the World of Warcraft folder above it, or Interface/AddOns."""
     path = os.path.normpath(path)
     for _ in range(2):  # picked Interface or Interface/AddOns: go up to the game folder
         if os.path.basename(path).lower() in ("addons", "interface"):
             path = os.path.dirname(path)
-    flavors = [os.path.join(path, f) for f in WOW_FLAVORS if os.path.isdir(os.path.join(path, f))]
-    if flavors:  # the World of Warcraft folder: prefer the game with the addon installed
-        with_addon = [f for f in flavors if os.path.isdir(os.path.join(f, "Interface", "AddOns", ADDON_NAME))]
-        return (with_addon or flavors)[0]
-    return path if looks_like_game_folder(path) else None
+    forever = os.path.join(path, FOREVER_FOLDER)
+    if os.path.isdir(forever):  # the World of Warcraft folder
+        return forever
+    return path if is_forever_dir(path) and looks_like_game_folder(path) else None
 
 
 def bundled_addon_dir():
@@ -900,13 +903,16 @@ def run_console() -> None:
         if not config.get("wow_dir"):
             found = detect_wow_dir()
             if not found:
-                raise FatalError("Couldn't find your World of Warcraft folder.\n"
+                raise FatalError("Couldn't find your WoW: Forever folder.\n"
                                  "Open config.json in a text editor and set wow_dir to your game folder, e.g.\n"
                                  r"  C:\\Program Files (x86)\\World of Warcraft\\_forever_" "\n"
                                  "  /Applications/World of Warcraft/_forever_")
             config["wow_dir"] = found
         if not os.path.isdir(config["wow_dir"]):
             raise FatalError(f"WoW folder not found: {config['wow_dir']}\nCheck wow_dir in config.json.")
+        if not is_forever_dir(config["wow_dir"]):
+            raise FatalError(f"Auction Avatar is only for WoW: Forever, and {config['wow_dir']} isn't its folder.\n"
+                             "Set wow_dir in config.json to the _forever_ folder inside World of Warcraft.")
         run_services(config, threading.Event())
     except KeyboardInterrupt:
         pass
@@ -1073,6 +1079,8 @@ class AppWindow:
         if self.logo:
             self.paint(tk.Label(head, image=self.logo, bd=0), bg="bg").pack(side="left", padx=(0, 10))
         self.paint(tk.Label(head, text="Auction Avatar", font=self.fonts["title"]), bg="bg", fg="text").pack(side="left")
+        self.paint(tk.Label(head, text="for WoW: Forever", font=self.fonts["body"]),
+                   bg="bg", fg="muted").pack(side="left", padx=(10, 0), pady=(6, 0))
         pill = self.paint(tk.Label(head, text=f"Version {APP_VERSION}", font=self.fonts["small"], padx=10, pady=3),
                           bg="subtle", fg="muted")
         pill.pack(side="right")
@@ -1244,7 +1252,10 @@ class AppWindow:
             return
         wow = self.config.get("wow_dir") or detect_wow_dir()
         if not wow or not os.path.isdir(wow):
-            self.need_folder("Couldn't find World of Warcraft." if not wow else f"WoW folder not found: {wow}.")
+            self.need_folder("Couldn't find WoW: Forever." if not wow else f"WoW folder not found: {wow}.")
+            return
+        if not is_forever_dir(wow):
+            self.need_folder(f"Auction Avatar is only for WoW: Forever, and {os.path.normpath(wow)} isn't its folder.")
             return
         self.config["wow_dir"] = wow
         self.launch()
@@ -1277,22 +1288,22 @@ class AppWindow:
 
     def need_folder(self, message: str) -> None:
         log(message + " Click Choose WoW folder to pick your game folder.")
-        self.info["error"] = message + " Choose the folder World of Warcraft is installed in."
+        self.info["error"] = message + " Choose WoW: Forever's folder (_forever_ inside World of Warcraft)."
         self.needs_folder = True
         self.refresh()
 
     # ---- buttons
     def choose_folder(self) -> None:
         start = (self.config or {}).get("wow_dir") or ("/Applications" if sys.platform == "darwin" else "C:\\")
-        picked = filedialog.askdirectory(parent=self.root, title="Choose your World of Warcraft folder",
+        picked = filedialog.askdirectory(parent=self.root, title="Choose your WoW: Forever folder",
                                          initialdir=start if os.path.isdir(start) else None, mustexist=True)
         if not picked:
             return
         wow = resolve_wow_dir(picked)
         if not wow:
-            messagebox.showerror("Not a WoW folder", "That doesn't look like a World of Warcraft folder.\n\n"
-                                 "Pick the folder WoW is installed in, like World of Warcraft or _classic_era_ "
-                                 "inside it.", parent=self.root)
+            messagebox.showerror("Not WoW: Forever", "That isn't WoW: Forever's folder. Auction Avatar "
+                                 "only works with WoW: Forever.\n\nPick the World of Warcraft folder, or the "
+                                 "_forever_ folder inside it.", parent=self.root)
             return
         try:
             save_config({"wow_dir": wow})
@@ -1414,8 +1425,7 @@ class AppWindow:
             items = f"{up['items']:,} items" if isinstance(up.get("items"), int) else "done"
             text = f"Uploaded {up['realm']} ({items}) {ago(up['at'])}."
         else:
-            text = ("None, and none needed: prices come from Blizzard every hour. For prices from "
-                    "right now, click Full Scan on the Auction Avatar tab in game, then Upload.")
+            text = "None needed: prices come from Blizzard every hour. Full Scan in game is optional."
         self.values["scans"].configure(text=text)
 
         auto = (self.config or {}).get("auto_update", True) is not False

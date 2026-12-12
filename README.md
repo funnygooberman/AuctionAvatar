@@ -4,6 +4,11 @@ Shows Auction House prices under every item tooltip in WoW: Forever. A server yo
 Auction House from Blizzard's API each hour; players can also run a **Full Scan** in game and share
 it for prices fresher than the hourly update.
 
+**WoW: Forever only.** The addon, the app and the server work only with WoW: Forever, and every piece
+of data comes from it: prices from WoW: Forever's Auction Houses (Blizzard's data or players' scans),
+and item icons, categories and vendor prices from Blizzard's WoW: Forever game data. Nothing comes from
+Classic, Classic Era, Anniversary, retail or third-party sites.
+
 ## How it fits together
 
 WoW addons **cannot access the internet**. Blizzard blocks it. Like TradeSkillMaster, this project
@@ -113,9 +118,10 @@ Blizzard has published new data, about once an hour. Each house is stored like a
 history, the market page and the companion's downloads work the same way. Player scans are still
 accepted; whichever is newer sets the prices.
 
-It also looks up item icons, categories and vendor prices in the background, about one item a
-second, and keeps them (icons in `data/icons`). Blizzard doesn't have info for every item; those
-show a "?" icon.
+It also looks up item icons, categories and vendor prices in WoW: Forever's game data
+(`static-forever-us`) in the background, most-listed items first, and keeps them (icons in
+`data/icons`). Items Forever's data doesn't know show a "?" icon; nothing is filled in from other
+versions of WoW. The market page says while lookups are still running.
 
 **Setup:**
 1. Log in at [develop.battle.net](https://develop.battle.net), open **API Access**, and create a
@@ -127,8 +133,8 @@ show a "?" icon.
    with recent player scans, if Blizzard ever changes how they're numbered.
 
 The API isn't documented by Blizzard and may change. Which house belongs to which ruleset is in
-`AH_HOUSES` in `server/app/main.py`. Without the keys, prices come only from player scans, and item
-info falls back to Wowhead, which blocks most servers in data centers.
+`AH_HOUSES` in `server/app/main.py`. Without the keys, prices come only from player scans, and there
+are no item icons, categories or vendor prices.
 
 ### Publishing a new version for download
 
@@ -218,7 +224,8 @@ Players download the zip for their system, unzip it, and run `AuctionAvatar.exe`
 `AuctionAvatar.app` on Mac. It opens a small window (tkinter) showing its status, the WoW folder with
 a button to change it, the last price download and upload, and a log. The log is also written to
 `AuctionAvatar.log` next to the app. On start, the app:
-1. finds the WoW folder, preferring `_forever_`, or asks the player to choose it;
+1. finds WoW: Forever's folder (`_forever_`), or asks the player to choose it. Other versions of WoW
+   are refused;
 2. checks for a newer version (see below);
 3. copies the bundled addon into `Interface/AddOns`, if it's missing or out of date;
 4. uploads the player's scans and downloads everyone's prices.

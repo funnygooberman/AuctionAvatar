@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Auction Avatar
-## Notes: Shows Auction House prices in item tooltips, updated hourly from Blizzard's AH data by the companion app. Optional full scans for up-to-the-minute prices.
+## Notes: WoW: Forever only. Shows Auction House prices in item tooltips, updated hourly from Blizzard's AH data by the companion app. Optional full scans for up-to-the-minute prices.
 ## Version: 0.1.0
 ## SavedVariables: AuctionAvatarDB
 ## OptionalDeps: Auctionator

@@ -1,6 +1,8 @@
 Auction Avatar
 ==============
 
+For WoW: Forever only. It doesn't work with Classic, Classic Era, Anniversary or retail.
+
 Windows
   1. Double-click AuctionAvatar.exe. A window opens; leave it open while you play.
      If Windows SmartScreen stops it, click "More info", then "Run anyway".

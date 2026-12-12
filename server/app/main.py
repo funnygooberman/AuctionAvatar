@@ -63,22 +63,22 @@ NEW_INSTALLS_PER_IP_PER_DAY = int(os.environ.get("NEW_INSTALLS_PER_IP_PER_DAY", 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 # Daily price snapshots for the market page's charts and price changes are kept this long.
 HISTORY_DAYS = int(os.environ.get("HISTORY_DAYS", "90"))
-# Item icons, categories and vendor prices are looked up one item at a time and kept: from
-# Blizzard's game data API when BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET are set (free, from
-# https://develop.battle.net), otherwise from Wowhead. Wowhead blocks most servers in data centers.
+# Auction Avatar is for WoW: Forever only, and every piece of data comes from WoW: Forever:
+# prices from Blizzard's WoW: Forever Auction House data (and the addon, which only runs there),
+# and item icons, categories and vendor prices from Blizzard's WoW: Forever game data. Nothing is
+# taken from Classic, Classic Era, retail or third-party sites, even for items Forever's data
+# doesn't know yet; those show without an icon until it does.
+# BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET are free, from https://develop.battle.net.
 BLIZZARD_CLIENT_ID = os.environ.get("BLIZZARD_CLIENT_ID", "").strip()
 BLIZZARD_CLIENT_SECRET = os.environ.get("BLIZZARD_CLIENT_SECRET", "").strip()
 BLIZZARD_REGION = (os.environ.get("BLIZZARD_REGION", "").strip() or "us").lower()
-BLIZZARD_NAMESPACE = os.environ.get("BLIZZARD_NAMESPACE", "").strip() or f"static-forever-{BLIZZARD_REGION}"
+BLIZZARD_NAMESPACE = f"static-forever-{BLIZZARD_REGION}"  # WoW: Forever's items and their icons
 USE_BLIZZARD = bool(BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET)
-ITEM_INFO_SOURCE = "Blizzard" if USE_BLIZZARD else "Wowhead"
-# Wowhead only. Set it empty (with no Blizzard keys) to turn the lookups off.
-ITEM_INFO_URL = os.environ.get("ITEM_INFO_URL", "https://www.wowhead.com/classic/item={id}&xml")
-ICON_URL = os.environ.get("ICON_URL") or (
-    f"https://render.worldofwarcraft.com/{BLIZZARD_REGION}/icons/56/{{icon}}.jpg" if USE_BLIZZARD
-    else "https://wow.zamimg.com/images/wow/icons/large/{icon}.jpg")
+ITEM_INFO_SOURCE = "WoW Forever"
+ICON_URL = f"https://render.worldofwarcraft.com/forever-{BLIZZARD_REGION}/icons/56/{{icon}}.jpg"
 ICON_DIR = os.environ.get("ICON_DIR") or os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "icons")
-ITEM_INFO_DELAY = float(os.environ.get("ITEM_INFO_DELAY", "1.0"))  # seconds between lookups
+# Seconds between item lookups (two requests each). Blizzard allows 100 requests a second.
+ITEM_INFO_DELAY = float(os.environ.get("ITEM_INFO_DELAY", "0.1"))
 
 # id:min:qty:seen, optionally followed by :median:max (unit prices in copper)
 ENTRY_RE = re.compile(r"(\d+):(\d+):(\d+):(\d+)(?::(\d+):(\d+))?")
@@ -221,10 +221,13 @@ def init_db() -> None:
         # Give those items one fresh try.
         if conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('item_info_retry_1', '1')").rowcount:
             conn.execute("UPDATE items SET info_at = NULL WHERE info_ok = 0")
-        # Items the old source didn't know get a try with a new one.
+        # Item info from anywhere but WoW: Forever's own data (older versions could use Wowhead's
+        # Classic database) is looked up again, so everything shown comes from WoW: Forever.
         old_source = conn.execute("SELECT value FROM meta WHERE key = 'item_info_source'").fetchone()
         if old_source and old_source[0] != ITEM_INFO_SOURCE:
-            conn.execute("UPDATE items SET info_at = NULL WHERE info_ok = 0")
+            conn.execute("UPDATE items SET info_at = NULL, info_ok = NULL")
+            if old_source[0] != "Blizzard":  # icons from elsewhere go too
+                conn.execute("UPDATE items SET icon = NULL")
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('item_info_source', ?)", (ITEM_INFO_SOURCE,))
 
 
@@ -785,7 +788,7 @@ def blizzard_get(path: str) -> dict:
 
 
 def lookup_blizzard(item_id: int) -> dict | None:
-    """One item from Blizzard's game data API. None if Blizzard doesn't know it."""
+    """One item from WoW: Forever's game data. None if Forever's data doesn't know it."""
     try:
         item = blizzard_get(f"/data/wow/item/{item_id}")
     except _NotFound:
@@ -806,7 +809,7 @@ def lookup_blizzard(item_id: int) -> dict | None:
         assets = []
     for asset in assets:
         url = asset.get("value") if isinstance(asset, dict) and asset.get("key") == "icon" else None
-        if isinstance(url, str) and url.startswith("https://render.worldofwarcraft.com/") and url.endswith(".jpg"):
+        if isinstance(url, str) and url.startswith("https://render.worldofwarcraft.com/forever-") and url.endswith(".jpg"):
             name = url.rsplit("/", 1)[1][:-4].lower()
             if ICON_RE.match(name):
                 icon, icon_src = name, url
@@ -827,56 +830,8 @@ def lookup_blizzard(item_id: int) -> dict | None:
 
 
 def lookup_item(item_id: int) -> dict | None:
-    """Item info from the configured source. None if it doesn't know the item; raises on errors."""
-    if USE_BLIZZARD:
-        return lookup_blizzard(item_id)
-    try:
-        xml = _http_get(ITEM_INFO_URL.format(id=item_id), 2_000_000).decode("utf-8", "replace")
-    except _NotFound:
-        return None
-    return parse_item_info(xml)
-
-
-def parse_item_info(xml: str) -> dict | None:
-    """Reads what the market page needs from Wowhead's item XML. None if Wowhead says it doesn't
-    know the item; ValueError for anything else, like a block page, so the item is tried again.
-    Plain regular expressions on purpose: nothing in the response gets interpreted."""
-    if "<wowhead>" not in xml:
-        raise ValueError("not Wowhead item data: " + " ".join(xml[:120].split()))
-    if "<item " not in xml:
-        if "<error>" in xml:
-            return None
-        raise ValueError("Wowhead item data without an item")
-
-    def find(pattern: str):
-        m = re.search(pattern, xml, re.S)
-        return m.groups() if m else None
-
-    name = find(r"<name><!\[CDATA\[(.*?)\]\]></name>")
-    quality = find(r'<quality id="(\d+)"')
-    cls = find(r'<class id="(\d+)"><!\[CDATA\[(.*?)\]\]>')
-    sub = find(r'<subclass id="-?\d+"><!\[CDATA\[(.*?)\]\]>')
-    icon = find(r"<icon[^>]*>([^<]*)</icon>")
-    level = find(r"<level>(\d+)</level>")
-    sell = find(r'"sellprice":(\d+)')
-
-    def text(groups, i=0):
-        if not groups:
-            return None
-        s = clean_text(groups[i].strip(), 60)
-        return s if s and "|" not in s else None
-
-    icon_name = icon[0].strip().lower() if icon else ""
-    return {
-        "name": text(name),
-        "quality": min(int(quality[0]), 8) if quality else None,
-        "class_id": int(cls[0]) if cls else None,
-        "class_name": text(cls, 1),
-        "subclass_name": text(sub),
-        "icon": icon_name if ICON_RE.match(icon_name) else None,
-        "item_level": int(level[0]) if level else None,
-        "vendor_price": min(int(sell[0]), MAX_PRICE) if sell else None,
-    }
+    """Item info from WoW: Forever's game data. None if it doesn't know the item; raises on errors."""
+    return lookup_blizzard(item_id)
 
 
 def download_icon(icon: str, url: str | None = None) -> bool:
@@ -898,15 +853,17 @@ def download_icon(icon: str, url: str | None = None) -> bool:
     return True
 
 
-def fetch_item_info(limit: int = 50) -> int:
-    """Looks up items that have prices but no item info yet. Items the source doesn't know are
-    tried again after a week. Returns how many were looked up."""
+def fetch_item_info(limit: int = 100) -> int:
+    """Looks up items that have prices but no item info yet, the most gold listed first, so the
+    market page's lists fill in first. Items the source doesn't know are tried again after a week.
+    Returns how many were looked up."""
     global _info_version
     now = int(time.time())
     with closing(connect()) as conn:
         todo = [r[0] for r in conn.execute(
-            "SELECT DISTINCT p.item_id FROM prices p LEFT JOIN items i ON i.item_id = p.item_id "
-            "WHERE i.item_id IS NULL OR i.info_at IS NULL OR (i.info_ok = 0 AND i.info_at < ?) LIMIT ?",
+            "SELECT p.item_id FROM prices p LEFT JOIN items i ON i.item_id = p.item_id "
+            "WHERE i.item_id IS NULL OR i.info_at IS NULL OR (i.info_ok = 0 AND i.info_at < ?) "
+            "GROUP BY p.item_id ORDER BY MAX(p.quantity * COALESCE(p.median_buyout, p.min_buyout)) DESC LIMIT ?",
             (now - 7 * 86400, limit))]
     found = unknown = failed = 0
     last_error = ""
@@ -942,9 +899,9 @@ def fetch_item_info(limit: int = 50) -> int:
                 "ELSE items.name END", (item_id, info["name"] or "", info["quality"] or 1, now))
             conn.execute(
                 "UPDATE items SET icon = ?, class_id = ?, class_name = ?, subclass_name = ?, item_level = ?, "
-                "vendor_price = ?, info_at = ?, info_ok = 1 WHERE item_id = ?",
+                "vendor_price = ?, quality = COALESCE(?, quality), info_at = ?, info_ok = 1 WHERE item_id = ?",
                 (info["icon"], info["class_id"], info["class_name"], info["subclass_name"],
-                 info["item_level"], info["vendor_price"], now, item_id))
+                 info["item_level"], info["vendor_price"], info["quality"], now, item_id))
     if todo:
         _info_version += 1
         print(f"Item info ({ITEM_INFO_SOURCE}): {found} found, {unknown} unknown, {failed} failed"
@@ -969,7 +926,7 @@ def _item_info_loop() -> None:
         time.sleep(wait)
 
 
-if USE_BLIZZARD or ITEM_INFO_URL:
+if USE_BLIZZARD:
     threading.Thread(target=_item_info_loop, daemon=True, name="item-info").start()
 
 
@@ -1127,7 +1084,7 @@ def item_icon(name: str):
             known = conn.execute("SELECT 1 FROM items WHERE icon = ? LIMIT 1", (name,)).fetchone()
         with _icon_lock:
             recently_failed = time.time() - _icon_failed.get(name, 0) < 3600
-        if not known or recently_failed or not ICON_URL or not download_icon(name):
+        if not known or recently_failed or not download_icon(name):
             with _icon_lock:
                 if known:
                     _icon_failed[name] = time.time()
@@ -1140,6 +1097,7 @@ def item_icon(name: str):
 
 MARKET_LIST = 8               # rows per list
 MIN_MARKET_PRICE = 100        # 1 silver: cheaper items are left out of most lists
+MIN_VENDOR_PROFIT = 100       # vendor flips must make at least 1 silver an item
 DEAL_SHARE = 0.7              # a "deal" is listed at 70% or less of its usual price
 _market_cache: dict = {}
 
@@ -1176,7 +1134,7 @@ def build_market(realm_key: str, cat: int | None) -> dict:
             "SELECT item_id, AVG(COALESCE(median_buyout, min_buyout)), COUNT(*) FROM price_history "
             "WHERE realm_key = ? AND day > ? GROUP BY item_id", (realm_key, newest_day - 7))}
         meta = {r[0]: r[1:] for r in conn.execute(
-            "SELECT item_id, name, quality, icon, class_id, class_name, vendor_price FROM items")}
+            "SELECT item_id, name, quality, icon, class_id, class_name, vendor_price, info_at FROM items")}
         scan = conn.execute("SELECT MAX(scanned_at), SUM(scanned_at >= ?) FROM scans WHERE realm_key = ?",
                             (now - 86400, realm_key)).fetchone()
 
@@ -1241,7 +1199,7 @@ def build_market(realm_key: str, cat: int | None) -> dict:
         if qty >= 2 and usual_price >= MIN_MARKET_PRICE and mn <= usual_price * DEAL_SHARE:
             deals.append((usual_price - mn, item_id, usual_price))
         sell = meta.get(item_id, (None,) * 6)[5]
-        if sell and mn < sell:
+        if sell and sell - mn >= MIN_VENDOR_PROFIT:
             vendor.append((sell - mn, item_id, sell))
         markets.append((price * qty, item_id))
     deals.sort(reverse=True)
@@ -1279,7 +1237,9 @@ def build_market(realm_key: str, cat: int | None) -> dict:
         "totals": totals(cur),
         "daily": [{"day": d, "items": i, "listings": l, "value": v} for d, i, l, v in days[-30:]] if cat is None else [],
         "categories": sorted(({"id": k, "name": v[0], "items": v[1]} for k, v in categories.items()),
-                             key=lambda c: -c["items"]),
+                             key=lambda c: c["name"].lower()),
+        # Items whose icon, category and vendor price haven't been looked up yet
+        "info_pending": sum(1 for i in cur if i not in meta or meta[i][6] is None),
         "periods": periods,
         "trend_first_day": first,
         "trends": {str(k): v for k, v in trend.items()},

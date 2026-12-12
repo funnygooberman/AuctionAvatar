@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Auction Avatar</title>
-<meta name="description" content="A free WoW addon that shows Auction House prices in every item tooltip, updated every hour from Blizzard's Auction House data.">
+<title>Auction Avatar · AH prices for WoW: Forever</title>
+<meta name="description" content="A free WoW: Forever addon that shows Auction House prices in every item tooltip, updated every hour from WoW: Forever's Auction House data.">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -384,9 +384,9 @@
 <header class="hero">
   <div class="container">
     <div>
-      <div class="pill"><span class="live"></span><span id="hero-pill">Free WoW addon</span></div>
+      <div class="pill"><span class="live"></span><span id="hero-pill">Free addon · WoW: Forever only</span></div>
       <h1>AH Prices <span class="accent">Always Up To Date</span></h1>
-      <p class="lead">Hover over any item to see its lowest, median and highest buyout on your ruleset. Prices come straight from Blizzard's Auction House data, updated every hour. No scanning needed.</p>
+      <p class="lead">Hover over any item to see its lowest, median and highest buyout on your ruleset. Prices come straight from WoW: Forever's Auction Houses, updated every hour. No scanning needed.</p>
       <div class="actions">
         <a class="btn btn-primary" href="#download">Download for free</a>
         <a class="btn btn-ghost" href="#guide">See how it works</a>
@@ -405,7 +405,7 @@
           <div class="row"><span class="yellow">AH lowest buyout:</span><span><span class="gold">1g</span> <span class="silver">12s</span> <span class="copper">40c</span></span></div>
           <div class="row"><span class="yellow">AH median:</span><span><span class="gold">1g</span> <span class="silver">25s</span></span></div>
           <div class="row"><span class="yellow">AH highest:</span><span><span class="gold">2g</span> <span class="silver">50s</span></span></div>
-          <div class="dim">340 listed, scanned 2h ago</div>
+          <div class="dim">340 listed, updated 40m ago</div>
         </div>
       </div>
       <span class="preview-caption">How it looks in game</span>
@@ -482,8 +482,8 @@
 <section id="app">
   <div class="container app-grid">
     <picture>
-      <source srcset="/assets/app-dark.png?v=2" media="(prefers-color-scheme: dark)">
-      <img class="shot" src="/assets/app-light.png?v=2" width="449" height="545" loading="lazy"
+      <source srcset="/assets/app-dark.png?v=3" media="(prefers-color-scheme: dark)">
+      <img class="shot" src="/assets/app-light.png?v=3" width="449" height="560" loading="lazy"
            alt="The Auction Avatar app window: status Running, prices downloaded for 2 rulesets, a scan of 14,382 items uploaded from in game, the WoW folder, automatic updates, buttons to open the addon folder and the market, and an activity log.">
     </picture>
     <div>
@@ -604,7 +604,7 @@
               <div class="row"><span class="yellow">AH lowest buyout:<span class="tag">1</span></span><span><span class="silver">9s</span> <span class="copper">80c</span></span></div>
               <div class="row"><span class="yellow">AH median:<span class="tag">2</span></span><span><span class="silver">12s</span></span></div>
               <div class="row"><span class="yellow">AH highest:<span class="tag">3</span></span><span><span class="silver">25s</span></span></div>
-              <div class="dim">1,240 listed, scanned 40m ago<span class="tag">4</span></div>
+              <div class="dim">1,240 listed, updated 40m ago<span class="tag">4</span></div>
             </div>
           </div>
         </div>
@@ -709,7 +709,7 @@
       </details>
       <details>
         <summary>Which version of WoW does it work with?</summary>
-        <p>It's made for WoW Forever, where everyone on a ruleset and faction shares an Auction House. Prices are kept per ruleset (like US PvE) and faction.</p>
+        <p>WoW: Forever only. It doesn't work with Classic, Classic Era, Anniversary or retail, and none of its data comes from them: prices, item icons, categories and vendor prices all come from WoW: Forever. Everyone on a ruleset and faction shares an Auction House there, so prices are kept per ruleset (like US PvE) and faction.</p>
       </details>
       <details>
         <summary>Is it safe to run?</summary>
@@ -752,7 +752,7 @@
 <footer>
   <div class="container">
     <span>Auction Avatar · <a href="/market">Market</a> · <a href="/prices">Prices</a> · <a href="#privacy">Privacy</a> · <a href="https://github.com/funnygooberman/AuctionAvatar" target="_blank" rel="noopener">Source code</a></span>
-    <span>Not affiliated with Blizzard Entertainment.</span>
+    <span>For WoW: Forever only. All data comes from WoW: Forever. Not affiliated with Blizzard Entertainment.</span>
   </div>
 </footer>
 
@@ -793,7 +793,7 @@
   }
 
   fetch("/api/downloads").then(r => r.json()).then(({ version, files }) => {
-    if (version) document.getElementById("hero-pill").textContent = "Free WoW addon · Version " + version.replace(/^v/, "");
+    if (version) document.getElementById("hero-pill").textContent = "Free addon · WoW: Forever only · Version " + version.replace(/^v/, "");
     const byName = Object.fromEntries(files.map(f => [f.name, f]));
     document.querySelectorAll("[data-file]").forEach(a => {
       const f = byName[a.dataset.file];

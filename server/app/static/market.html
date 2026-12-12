@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Market · Auction Avatar</title>
-<meta name="description" content="What's moving on the Auction House: vendor flips, deals, rising and falling prices, and items selling out.">
+<title>Market · Auction Avatar for WoW: Forever</title>
+<meta name="description" content="What's moving on WoW: Forever's Auction Houses: vendor flips, deals, rising and falling prices, and items selling out.">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -116,6 +116,7 @@
   .row-fig small { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
   .row .spark { width: 64px; }
   .card-empty { padding: 4px 18px 20px; font-size: 13.5px; color: var(--muted); }
+  .info-note { margin: 14px 0 0; font-size: 13.5px; color: var(--muted); }
   .how { padding: 4px 18px 18px; font-size: 13.5px; color: var(--muted); }
   .how p { margin: 0 0 10px; }
   .how b { color: var(--text); font-weight: 600; }
@@ -158,7 +159,7 @@
 <header>
   <div class="container">
     <h1>Market</h1>
-    <p class="lead">Where the gold is on your Auction House right now, from Blizzard's data, updated every hour. Click any item for its price history.</p>
+    <p class="lead">Where the gold is on your WoW: Forever Auction House right now, from Blizzard's data, updated every hour. Click any item for its price history.</p>
   </div>
 </header>
 
@@ -175,6 +176,7 @@
 </div>
 
 <main class="container" id="main">
+  <p class="info-note" id="info-note" aria-live="polite" hidden></p>
   <div class="tiles" id="tiles"></div>
 
   <div id="content">
@@ -230,7 +232,7 @@
 <footer>
   <div class="container">
     <span>Auction Avatar · <a href="/prices">Prices</a> · <a href="/#privacy">Privacy</a> · <a href="https://github.com/funnygooberman/AuctionAvatar" target="_blank" rel="noopener">Source code</a></span>
-    <span>Item icons and details from Blizzard's game data. Not affiliated with Blizzard Entertainment.</span>
+    <span>For WoW: Forever only. Prices, item icons and details all come from WoW: Forever. Not affiliated with Blizzard Entertainment.</span>
   </div>
 </footer>
 
@@ -248,7 +250,7 @@
     ruleset: document.getElementById("ruleset"), cat: document.getElementById("cat"),
     period: document.getElementById("period"), main: document.getElementById("main"),
     tiles: document.getElementById("tiles"), content: document.getElementById("content"),
-    empty: document.getElementById("empty"),
+    empty: document.getElementById("empty"), note: document.getElementById("info-note"),
     dot: document.getElementById("updated-dot"), text: document.getElementById("updated-text"),
   };
   let rulesets = [];
@@ -315,7 +317,7 @@
   function renderLists() {
     const d = state.data;
     const p = d.periods[state.period];
-    const noInfo = !d.categories.length;
+    const noInfo = (d.info_pending || 0) > 0;
     document.querySelectorAll("[data-list]").forEach(card => {
       card.querySelectorAll(".rows, .card-empty").forEach(n => n.remove());
       const key = card.dataset.list;
@@ -329,7 +331,7 @@
       const items = periodList ? p[key] : d[key];
       if (!items.length) {
         card.appendChild(el("p", "card-empty", key === "vendor" && noInfo
-          ? "Nothing yet. Vendor prices are still being looked up; check back soon."
+          ? "Nothing yet. Vendor prices are still being looked up, so check back soon."
           : "Nothing right now."));
         return;
       }
@@ -400,7 +402,15 @@
   }
 
   function render() {
-    renderTiles(); renderLists(); renderUpdated();
+    renderTiles(); renderLists(); renderUpdated(); renderNote();
+  }
+
+  /** While item details are still being looked up, say why icons and categories are missing. */
+  function renderNote() {
+    const d = state.data, pending = d.info_pending || 0;
+    els.note.hidden = !pending || state.cat;
+    if (pending) els.note.textContent = `Still looking up details for ${pending.toLocaleString()} of ${d.totals.items.toLocaleString()} items. `
+      + "Their icons, categories and vendor prices fill in as that finishes, usually within the hour.";
   }
 
   async function load() {
