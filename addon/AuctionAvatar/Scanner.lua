@@ -337,15 +337,15 @@ function ns.UpdatePage()
     page.last:SetText(("Your last scan: %s ago, %d items%s."):format(
       ns.FormatAge(mine.scannedAt), separators + 1, mine.pending and " (not uploaded yet)" or ", saved for the app to upload"))
   else
-    page.last:SetText("You haven't scanned this Auction House yet.")
+    page.last:SetText("")
   end
 
   if house and house ~= myFaction then
     page.loaded:SetText(("Scans here go to the website under %s. Your tooltips use %s prices."):format(HouseKey(), myFaction))
   else
-    -- The newest scan anyone on this ruleset has shared, so players can see when it's worth scanning again.
-    page.loaded:SetText(("Prices loaded: %d items. Newest scan on your ruleset: %s."):format(
-      CountPrices(), ns.newestScan and (ns.FormatAge(ns.newestScan) .. " ago") or "none yet (is the app running?)"))
+    -- How old the loaded prices are, so players can see whether the app is keeping up.
+    page.loaded:SetText(("Prices loaded: %d items, updated %s."):format(
+      CountPrices(), ns.newestScan and (ns.FormatAge(ns.newestScan) .. " ago") or "never (is the Auction Avatar app running?)"))
   end
 
   local wait = CooldownLeft()
@@ -396,7 +396,7 @@ local function CreatePage()
 
   local intro = Text(content, "GameFontHighlight", 460)
   intro:SetPoint("TOPLEFT", page.heading, "BOTTOMLEFT", 0, -12)
-  intro:SetText("Scan the whole Auction House, then upload it so everyone on your ruleset and faction gets current prices.")
+  intro:SetText("Your prices come from Blizzard's Auction House data every hour, through the Auction Avatar app. No scanning needed. Want prices from right now? Scan here and upload: everyone on your ruleset and faction gets them too.")
 
   page.scan = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
   page.scan:SetSize(170, 28)
@@ -431,7 +431,7 @@ local function CreatePage()
 
   local hint = Text(content, "GameFontDisableSmall", 460)
   hint:SetPoint("TOPLEFT", page.loaded, "BOTTOMLEFT", 0, -18)
-  hint:SetText("Blizzard allows one full scan every 15 minutes. Keep the Auction Avatar app running so uploads go through and prices stay current.")
+  hint:SetText("Scanning is optional. Blizzard allows one full scan every 15 minutes. Keep the Auction Avatar app running: it downloads new prices every hour and sends your uploads.")
 
   page:SetScript("OnShow", ns.UpdatePage)
   -- Keep the "Next scan in" countdown ticking while the tab is open.

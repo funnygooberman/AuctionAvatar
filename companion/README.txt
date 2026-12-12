@@ -17,21 +17,25 @@ Mac
      then double-click AuctionAvatar again.
   3. Start WoW (or restart it if it was already open).
 
-The window shows what the app is doing: your WoW folder, when prices were last
-downloaded, and your last uploaded scan. When it says new prices were downloaded,
-type /reload in game to load them.
+Prices come from Blizzard's own Auction House data, which the Auction Avatar server
+reads every hour for every ruleset and faction. You don't need to scan anything.
 
-The app installs the addon into WoW for you, downloads new prices every minute,
-and uploads your own Auction House scans. It also keeps itself and the addon up to date:
+The window shows what the app is doing: your WoW folder, when prices were last
+downloaded, and your last uploaded scan, if any. When it says new prices were
+downloaded, type /reload in game to load them.
+
+The app installs the addon into WoW for you, checks for new prices every minute,
+and uploads any Auction House scans you make yourself. It also keeps itself and the addon up to date:
 when there's a new version it updates and restarts on its own. Type /reload in game
 afterwards. To turn updates off, set "auto_update" to false in config.json.
 
 In game
   - Hover over any item to see its lowest buyout.
-  - Open the Auction House, click the "Auction Avatar" tab at the bottom, then
-    "Full Scan". When it finishes, click "Upload". The game reloads for a moment
-    so the app can send your scan to everyone on your ruleset and faction.
-  - /aav status shows whether prices loaded.
+  - /aav status shows whether prices loaded and how old they are.
+  - Optional: for prices from right now instead of the last hourly update, open the
+    Auction House, click the "Auction Avatar" tab at the bottom, then "Full Scan".
+    When it finishes, click "Upload". The game reloads for a moment so the app can
+    send your scan to everyone on your ruleset and faction.
 
 Usage data
   While it runs, the app sends some anonymous usage data about every 5 minutes, so we

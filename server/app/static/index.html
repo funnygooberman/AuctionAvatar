@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Auction Avatar</title>
-<meta name="description" content="A free WoW addon that shows Auction House prices in every item tooltip, kept up to date by scans shared between players.">
+<meta name="description" content="A free WoW addon that shows Auction House prices in every item tooltip, updated every hour from Blizzard's Auction House data.">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -386,7 +386,7 @@
     <div>
       <div class="pill"><span class="live"></span><span id="hero-pill">Free WoW addon</span></div>
       <h1>AH Prices <span class="accent">Always Up To Date</span></h1>
-      <p class="lead">Hover over any item to see its lowest, median and highest buyout on your ruleset. Prices come from full AH scans uploaded by players.</p>
+      <p class="lead">Hover over any item to see its lowest, median and highest buyout on your ruleset. Prices come straight from Blizzard's Auction House data, updated every hour. No scanning needed.</p>
       <div class="actions">
         <a class="btn btn-primary" href="#download">Download for free</a>
         <a class="btn btn-ghost" href="#guide">See how it works</a>
@@ -394,7 +394,7 @@
       <div class="stats" id="stats" hidden>
         <div class="stat"><b id="stat-items">–</b><span>prices tracked</span></div>
         <div class="stat"><b id="stat-rulesets">–</b><span>rulesets</span></div>
-        <div class="stat"><b id="stat-fresh">–</b><span>newest scan</span></div>
+        <div class="stat"><b id="stat-fresh">–</b><span>last updated</span></div>
       </div>
     </div>
 
@@ -433,13 +433,13 @@
       </div>
       <div class="feature">
         <div class="chip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><circle cx="17" cy="9" r="2.6"/><path d="M3.5 19c.8-3 3-4.6 5.5-4.6s4.7 1.6 5.5 4.6M15 14.6c2.3-.3 4.4 1 5.2 3.6"/></svg></div>
-        <h3>Shared by everyone</h3>
-        <p>One player's scan updates prices for everyone on the same ruleset and faction.</p>
+        <h3>Every Auction House</h3>
+        <p>Every ruleset's Alliance, Horde and Blackwater Auction House, read from Blizzard's data every hour.</p>
       </div>
       <div class="feature">
         <div class="chip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></div>
         <h3>Always know how fresh</h3>
-        <p>Every price says when it was scanned, so you never trust numbers from last week.</p>
+        <p>Every price says how old it is, so you never trust numbers from last week.</p>
       </div>
       <div class="feature">
         <div class="chip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></div>
@@ -459,21 +459,21 @@
   <div class="container">
     <div class="section-head">
       <p class="eyebrow">How it works</p>
-      <h2>Scan once, everyone benefits</h2>
-      <p>WoW addons can't use the internet, so a small companion app runs next to the game and does the sharing.</p>
+      <h2>Current prices, no scanning</h2>
+      <p>WoW addons can't use the internet, so a small companion app runs next to the game and brings the prices in.</p>
     </div>
     <div class="how">
       <div class="how-step">
-        <h3>Scan the Auction House</h3>
-        <p>Open the Auction House, go to the Auction Avatar tab and click Full Scan. It reads every listing in a few seconds.</p>
+        <h3>Blizzard publishes the Auction House</h3>
+        <p>Every hour, Blizzard publishes every listing on every Auction House. Our server reads it and works out each item's prices.</p>
       </div>
       <div class="how-step">
-        <h3>The app shares it</h3>
-        <p>Click Upload. The app sends your scan to the server, where it replaces the older prices for your ruleset and faction.</p>
+        <h3>The app downloads it</h3>
+        <p>The companion app checks for new prices every minute and saves them where the addon can read them.</p>
       </div>
       <div class="how-step">
         <h3>Prices in your tooltips</h3>
-        <p>Every minute the app downloads the newest prices from everyone. Type <code>/reload</code> and your tooltips are current.</p>
+        <p>Type <code>/reload</code> or log in, and every item tooltip shows its current price.</p>
       </div>
     </div>
   </div>
@@ -484,7 +484,7 @@
     <picture>
       <source srcset="/assets/app-dark.png?v=2" media="(prefers-color-scheme: dark)">
       <img class="shot" src="/assets/app-light.png?v=2" width="449" height="545" loading="lazy"
-           alt="The Auction Avatar app window: status Running, prices downloaded for 2 rulesets, a scan of 14,382 items uploaded, the WoW folder, automatic updates, buttons to open the addon folder and the market, and an activity log.">
+           alt="The Auction Avatar app window: status Running, prices downloaded for 2 rulesets, a scan of 14,382 items uploaded from in game, the WoW folder, automatic updates, buttons to open the addon folder and the market, and an activity log.">
     </picture>
     <div>
       <div class="section-head" style="margin-bottom: 28px">
@@ -494,8 +494,8 @@
       </div>
       <ul class="checks">
         <li><strong>Installs the addon for you</strong><span>It finds your WoW folder and copies the addon in. If WoW is somewhere unusual, pick the folder once.</span></li>
-        <li><strong>Uploads your scans</strong><span>As soon as you click Upload in game, your scan goes to everyone on your ruleset.</span></li>
         <li><strong>Downloads new prices every minute</strong><span>It tells you when new prices arrive, so you know when to <code>/reload</code>.</span></li>
+        <li><strong>Shares your own scans too</strong><span>Scanned in game? It sends your scan to everyone on your ruleset, fresher than the hourly update.</span></li>
         <li><strong>Keeps itself up to date</strong><span>New versions install themselves, addon included.</span></li>
       </ul>
     </div>
@@ -580,7 +580,7 @@
     </ol>
 
     <div class="aside">
-      <strong>Next:</strong> help keep prices fresh by scanning the Auction House now and then. The <a href="#guide">guide below</a> shows how.
+      <strong>That's it.</strong> Prices update every hour on their own. The <a href="#guide">guide below</a> explains the tooltip, plus an optional in-game scan for when you want prices from this minute.
     </div>
   </div>
 </section>
@@ -590,7 +590,7 @@
     <div class="section-head">
       <p class="eyebrow">Guide</p>
       <h2>Using the addon</h2>
-      <p>Everything happens in tooltips and one Auction House tab. There's nothing to set up in game.</p>
+      <p>Everything happens in tooltips. There's nothing to set up in game.</p>
     </div>
 
     <div class="guide">
@@ -612,14 +612,14 @@
           <li><span class="n">1</span><span><b>Lowest buyout</b>: the cheapest listing, per item. What you'd pay to buy one now.</span></li>
           <li><span class="n">2</span><span><b>Median</b>: the typical price. A good guide for what to list yours at.</span></li>
           <li><span class="n">3</span><span><b>Highest</b>: the most expensive listing on the Auction House.</span></li>
-          <li><span class="n">4</span><span><b>Listed and scanned</b>: how many are for sale, and how long ago the price was seen.</span></li>
+          <li><span class="n">4</span><span><b>Listed and age</b>: how many are for sale, and how old the price is. Usually under an hour.</span></li>
         </ul>
-        <p class="fine" style="margin-top: 16px">No price yet? The tooltip says <em>AH: no price data</em> until someone on your ruleset scans that item.</p>
+        <p class="fine" style="margin-top: 16px">No price? The tooltip says <em>AH: no price data</em> when nobody on your ruleset and faction has listed the item in the past two weeks.</p>
       </div>
 
       <div class="panel">
-        <h3>Scanning and sharing</h3>
-        <p>Open any Auction House and click the Auction Avatar tab at the bottom.</p>
+        <h3>Scanning yourself (optional)</h3>
+        <p>Blizzard's data is up to an hour old. For prices from this minute, open any Auction House and click the Auction Avatar tab at the bottom.</p>
         <div class="stage">
           <div class="ah-panel" aria-label="Example of the Auction Avatar tab">
             <div class="title">Auction Avatar</div>
@@ -633,7 +633,7 @@
         <ol class="steps">
           <li>Click <b>Full Scan</b>. It reads every listing in a few seconds.</li>
           <li>Click <b>Upload</b>. The game reloads for a moment so the app can pick up your scan.</li>
-          <li>The app sends it to everyone on your ruleset and faction. Their tooltips update after their next <code>/reload</code>.</li>
+          <li>The app sends it to everyone on your ruleset and faction, until the next hourly update replaces it.</li>
         </ol>
       </div>
 
@@ -652,10 +652,10 @@
         <h3>Good to know</h3>
         <ul class="tips">
           <li><b>New prices need a <code>/reload</code>.</b> Addons only load data at login or <code>/reload</code>. The app tells you when new prices are waiting.</li>
-          <li><b>After you log in</b>, a chat line says whether new prices loaded. If they're more than 3 hours old, it suggests a scan.</li>
-          <li><b>Your own scan counts right away.</b> Your tooltips use whichever is newer: your last scan or the prices from everyone else.</li>
-          <li><b>The neutral Auction House</b> is shared on the website, but doesn't change your tooltips, which follow your own faction.</li>
-          <li><b>One scan every 15 minutes.</b> That's Blizzard's limit, and the button shows a countdown.</li>
+          <li><b>After you log in</b>, a chat line says whether new prices loaded.</li>
+          <li><b>Your own scan counts right away.</b> Your tooltips use whichever is newer: your last scan or the downloaded prices.</li>
+          <li><b>Blackwater Auction House</b> prices are on the website, but your tooltips follow your own faction's Auction House.</li>
+          <li><b>One scan every 15 minutes.</b> That's Blizzard's limit for scanning in game, and the button shows a countdown.</li>
         </ul>
       </div>
     </div>
@@ -667,7 +667,7 @@
     <div class="section-head">
       <p class="eyebrow">Live data</p>
       <h2>Rulesets</h2>
-      <p>WoW Forever has no realms: everyone on the same ruleset and faction shares an Auction House. These have price data. <a href="/prices">Search every item's price</a>.</p>
+      <p>WoW Forever has no realms: everyone on the same ruleset and faction shares an Auction House. Prices for each update every hour. <a href="/prices">Search every item's price</a>.</p>
       <p class="updated" id="updated" hidden><span class="dot" id="updated-dot"></span><span id="updated-text"></span></p>
     </div>
 
@@ -677,7 +677,7 @@
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Ruleset</th><th>Faction</th><th class="num">Items</th><th>Last scan</th></tr></thead>
+        <thead><tr><th>Ruleset</th><th>Faction</th><th class="num">Items</th><th>Updated</th></tr></thead>
         <tbody id="realm-rows"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
       </table>
     </div>
@@ -693,19 +693,19 @@
     <div class="faq">
       <details>
         <summary>Why do I need the app as well as the addon?</summary>
-        <p>WoW addons can't use the internet. The app runs next to the game: it sends your scans to the server and downloads everyone else's into a file the addon reads.</p>
+        <p>WoW addons can't use the internet. The app runs next to the game and downloads the newest prices into a file the addon reads.</p>
       </details>
       <details>
         <summary>Can I use the addon without the app?</summary>
-        <p>Yes. <a data-file="AuctionAvatar-addon.zip" aria-disabled="true" href="#">Download the addon on its own</a> and your tooltips use prices from your own scans. You won't get other players' scans, and yours aren't shared.</p>
+        <p>Yes. <a data-file="AuctionAvatar-addon.zip" aria-disabled="true" href="#">Download the addon on its own</a> and your tooltips use prices from your own in-game scans only. Without the app, you won't get the hourly prices.</p>
       </details>
       <details>
         <summary>How fresh are the prices?</summary>
-        <p>As fresh as the newest scan on your ruleset and faction. Each tooltip says how long ago its item was scanned, and the Rulesets table shows the newest scan for each. Prices that haven't been seen in a scan for two weeks are removed.</p>
+        <p>Blizzard publishes each Auction House about once an hour, and the server picks it up within 5 minutes. Each tooltip says how old its price is. Items nobody has listed for two weeks are removed.</p>
       </details>
       <details>
-        <summary>I uploaded a scan. Why don't other players see it yet?</summary>
-        <p>Their apps download new prices within a minute, but WoW only loads addon data at login or <code>/reload</code>. Once they reload, they have your prices.</p>
+        <summary>Prices updated, but my tooltips didn't. Why?</summary>
+        <p>The app downloads new prices within a minute, but WoW only loads addon data at login or <code>/reload</code>. The app tells you when new prices are waiting.</p>
       </details>
       <details>
         <summary>Which version of WoW does it work with?</summary>
@@ -733,7 +733,7 @@
           <li>A random ID made on your computer the first time the app runs. It isn't linked to your Battle.net account or your characters.</li>
           <li>The app version and your operating system, like Windows 11 or macOS 15.</li>
           <li>The rulesets and factions you've logged into, like US PvE-Horde.</li>
-          <li>Your Auction House scans, which are shared with everyone on your ruleset and faction.</li>
+          <li>Auction House scans you make in game, which are shared with everyone on your ruleset and faction.</li>
         </ul>
       </div>
       <div>
@@ -820,7 +820,7 @@
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 4; td.className = "empty";
-      td.textContent = realms.length ? "No rulesets match." : "No scans uploaded yet.";
+      td.textContent = realms.length ? "No rulesets match." : "No prices yet.";
       tr.appendChild(td); tbody.appendChild(tr);
       return;
     }
@@ -879,7 +879,7 @@
       const text = document.getElementById("updated-text");
       const strong = document.createElement("strong");
       strong.textContent = "Last updated " + formatAge(newest.last_seen);
-      text.append(strong, ` · newest scan on ${newest.realm} ${newest.faction}`);
+      text.append(strong, ` · newest prices on ${newest.realm} ${newest.faction}`);
       document.getElementById("updated").hidden = false;
 
       // Hero stats

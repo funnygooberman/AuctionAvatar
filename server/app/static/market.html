@@ -158,7 +158,7 @@
 <header>
   <div class="container">
     <h1>Market</h1>
-    <p class="lead">Where the gold is on your Auction House right now, from the scans players share. Click any item for its price history.</p>
+    <p class="lead">Where the gold is on your Auction House right now, from Blizzard's data, updated every hour. Click any item for its price history.</p>
   </div>
 </header>
 
@@ -216,10 +216,10 @@
       <section class="card">
         <div class="card-head"><h2>How the numbers work</h2></div>
         <div class="how">
-          <p><b>Prices</b> are per item. An item's price is its median: half of everything listed is cheaper. Changes compare the newest scan with the last scan of an earlier day.</p>
+          <p><b>Prices</b> are per item. An item's price is its median: half of everything listed is cheaper. Changes compare the newest prices with the last ones of an earlier day.</p>
           <p><b>Usual price</b> is the average of the daily median over the past week.</p>
           <p>To skip noise, price and supply lists leave out items worth under 1 silver and items with only a few listed.</p>
-          <p>Scans show what's listed, not what sold. Prices can move between scans, so check in game before you buy.</p>
+          <p>The data shows what's listed, not what sold. Prices move within the hour, so check in game before you buy.</p>
         </div>
       </section>
     </div>
@@ -322,8 +322,8 @@
       const periodList = card.hasAttribute("data-period-list");
       if (periodList && !p) {
         card.appendChild(el("p", "card-empty", state.period === "1d"
-          ? "Shows up once there's a scan from an earlier day to compare with."
-          : "Shows up once there's a scan from a week ago to compare with."));
+          ? "Shows up once there are prices from an earlier day to compare with."
+          : "Shows up once there are prices from a week ago to compare with."));
         return;
       }
       const items = periodList ? p[key] : d[key];
@@ -375,8 +375,8 @@
       tile("Items for sale", now.items.toLocaleString(), foot(now.items, then && then.items)),
       tile("Listings", now.listings.toLocaleString(), [...foot(now.listings, then && then.listings), listingsTrend]),
       tile("Gold listed", gold.toLocaleString() + "g", foot(now.value, then && then.value)),
-      tile("Newest scan", d.newest_scan ? AA.ago(d.newest_scan) : "–",
-           [el("span", null, `${d.scans_24h} scan${d.scans_24h === 1 ? "" : "s"} in the last 24 h`)]),
+      tile("Last updated", d.newest_scan ? AA.ago(d.newest_scan) : "–",
+           [el("span", null, `${d.scans_24h} update${d.scans_24h === 1 ? "" : "s"} in the last 24 h`)]),
     );
   }
 
@@ -446,7 +446,7 @@
     els.ruleset.value = state.ruleset;
     if (!rulesets.length) {
       els.content.hidden = true; els.tiles.hidden = true; els.ruleset.hidden = true;
-      els.empty.textContent = "No scans have been shared yet. Run a Full Scan in game to add the first one.";
+      els.empty.textContent = "No prices yet. They appear within a few minutes of the server starting.";
       els.empty.hidden = false;
       els.text.textContent = "";
       return;

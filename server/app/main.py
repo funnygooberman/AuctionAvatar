@@ -9,6 +9,9 @@ GET  /api/market         one ruleset's market: price and supply changes, deals, 
 GET  /api/item           one item's info, price and daily history (?ruleset=&id=)
 GET  /market             market page
 GET  /icons/{name}.jpg   item icons (looked up in the background and kept; see BLIZZARD_CLIENT_ID)
+
+With Blizzard API keys, every Auction House is also read from Blizzard each hour and stored like a
+trusted full scan (see AH_HOUSES).
 GET  /api/downloads      files available in DOWNLOADS_DIR
 GET  /download/{platform}  windows|mac: complete bundle with config.json added
 GET  /config.json        companion config for this server
@@ -472,7 +475,7 @@ async def upload_scan(request: Request, x_api_key: str = Header(default=""),
     return await run_in_threadpool(store_scan, scan, ip, trusted, x_install_id)
 
 
-def store_scan(scan: ScanUpload, ip: str, trusted: bool, x_install_id: str) -> dict:
+def store_scan(scan: ScanUpload, ip: str, trusted: bool, x_install_id: str, uploader: str | None = None) -> dict:
     if not RULESET_RE.match(scan.realm_key):
         raise HTTPException(status_code=400, detail="Unknown ruleset")
     now = int(time.time())
@@ -504,7 +507,7 @@ def store_scan(scan: ScanUpload, ip: str, trusted: bool, x_install_id: str) -> d
         raise HTTPException(status_code=400, detail="No valid price entries in data")
 
     names = parse_names(scan.names) if scan.names else []
-    uploader = "trusted" if trusted else ip_hash(ip)
+    uploader = uploader or ("trusted" if trusted else ip_hash(ip))
     install_id = x_install_id if INSTALL_ID_RE.match(x_install_id) else None
     removed = 0
     with _write_lock, closing(connect()) as conn, conn:
@@ -968,6 +971,149 @@ def _item_info_loop() -> None:
 
 if USE_BLIZZARD or ITEM_INFO_URL:
     threading.Thread(target=_item_info_loop, daemon=True, name="item-info").start()
+
+
+# --------------------------------------------------------------------------- Blizzard auction data
+
+# WoW: Forever's Auction Houses, read from Blizzard's API (undocumented; it may change). Every
+# ruleset lists all 15 houses and the API doesn't say which is whose. 111, 114 and 117 were matched
+# to US PvE Alliance, Horde and Neutral by comparing them with players' scans (2026-12-12); the
+# rest follow the same pattern, which matches the list developers have worked out.
+AH_RULESETS = {"PvP": 1, "PvE": 2, "Hardcore": 4, "RP": 3, "RPPvP": 15}
+AH_HOUSES = {"PvP": (110, 113, 116), "PvE": (111, 114, 117), "Hardcore": (112, 115, 118),
+             "RP": (119, 120, 121), "RPPvP": (123, 124, 125)}
+AH_FACTIONS = ("Alliance", "Horde", "Neutral")  # Neutral is the cross-faction Blackwater house
+AH_CHECK_INTERVAL = int(os.environ.get("AH_CHECK_INTERVAL", "300"))  # seconds between checks for new data
+BLIZZARD_AUCTIONS = USE_BLIZZARD and os.environ.get("BLIZZARD_AUCTIONS", "1").strip() != "0"
+
+
+def blizzard_dynamic(path: str, if_modified_since: str = "") -> tuple[dict | None, str]:
+    """GET from the dynamic-forever namespace. Returns (data, Last-Modified); data is None if
+    nothing changed since if_modified_since."""
+    import urllib.error
+    import urllib.request
+    url = f"https://{BLIZZARD_REGION}.api.blizzard.com{path}?namespace=dynamic-forever-{BLIZZARD_REGION}"
+    for renew in (False, True):
+        headers = {"User-Agent": "AuctionAvatar/1.0", "Accept-Encoding": "gzip",
+                   "Authorization": f"Bearer {blizzard_token(renew=renew)}"}
+        if if_modified_since:
+            headers["If-Modified-Since"] = if_modified_since
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=180) as res:
+                body = res.read(MAX_AH_BYTES + 1)
+                if len(body) > MAX_AH_BYTES:
+                    raise ValueError("response too large")
+                if res.headers.get("Content-Encoding") == "gzip":
+                    body = gzip.decompress(body)
+                return json.loads(body), res.headers.get("Last-Modified") or ""
+        except urllib.error.HTTPError as e:
+            if e.code == 304:
+                return None, if_modified_since
+            if e.code == 401 and not renew:
+                continue
+            if e.code == 429 or e.code >= 500:
+                raise _Backoff(f"HTTP {e.code}") from e
+            raise
+    raise RuntimeError("unreachable")
+
+
+MAX_AH_BYTES = 300_000_000
+
+
+def summarize_house(auctions: list, commodities: list) -> list[str]:
+    """Turns one house's listings into scan entries, the same way the addon does: per item, the
+    lowest, quantity-weighted median and highest unit price, and the quantity listed."""
+    listings: dict[int, list[tuple[int, int]]] = {}
+
+    def add(item, qty, unit):
+        item_id = item.get("id") if isinstance(item, dict) else None
+        if isinstance(item_id, int) and isinstance(qty, int) and isinstance(unit, int) and qty > 0 and unit > 0:
+            listings.setdefault(item_id, []).append((unit, qty))
+
+    for a in auctions:
+        if isinstance(a, dict) and isinstance(a.get("buyout"), int) and isinstance(a.get("quantity"), int) and a["quantity"] > 0:
+            add(a.get("item"), a["quantity"], a["buyout"] // a["quantity"])  # bid-only auctions have no buyout
+    for c in commodities:
+        if isinstance(c, dict):
+            add(c.get("item"), c.get("quantity"), c.get("unit_price"))
+    now = int(time.time())
+    entries = []
+    for item_id, rows in listings.items():
+        rows.sort()
+        total = sum(q for _, q in rows)
+        seen, median = 0, rows[-1][0]
+        for price, qty in rows:
+            seen += qty
+            if seen >= total / 2:
+                median = price
+                break
+        entries.append(f"{item_id}:{rows[0][0]}:{total}:{now}:{median}:{rows[-1][0]}")
+    return entries
+
+
+def fetch_auction_houses() -> int:
+    """Stores a snapshot of every house that has new data since the last check. Returns how many."""
+    from email.utils import parsedate_to_datetime
+    region = BLIZZARD_REGION.upper()
+    index, _ = blizzard_dynamic("/data/wow/ruleset/index")
+    available = {r.get("id") for r in (index or {}).get("rulesets", []) if isinstance(r, dict)}
+    stored = 0
+    for ruleset, ruleset_id in AH_RULESETS.items():
+        if ruleset_id not in available:
+            continue
+        for faction, house in zip(AH_FACTIONS, AH_HOUSES[ruleset]):
+            realm_key = f"{region} {ruleset}-{faction}"
+            meta_key = f"ah_modified_{region}_{house}"
+            with closing(connect()) as conn:
+                row = conn.execute("SELECT value FROM meta WHERE key = ?", (meta_key,)).fetchone()
+            last = row[0] if row else ""
+            base = f"/data/wow/ruleset/{ruleset_id}/auctions/{house}"
+            try:
+                data, modified = blizzard_dynamic(base, last)
+                if data is None:
+                    continue  # nothing new
+                commodities, c_modified = blizzard_dynamic(base + "/commodities")
+                entries = summarize_house(data.get("auctions") or [], (commodities or {}).get("auctions") or [])
+                data = commodities = None  # free the big lists before storing
+                times = []
+                for value in (modified, c_modified):
+                    try:
+                        times.append(int(parsedate_to_datetime(value).timestamp()))
+                    except (TypeError, ValueError):
+                        pass
+                scanned_at = min(max(times, default=int(time.time())), int(time.time()))
+                if entries:
+                    result = store_scan(ScanUpload(realm_key=realm_key, scanned_at=scanned_at, data=";".join(entries)),
+                                        "", True, "", uploader="blizzard")
+                    stored += 1
+                    print(f"Blizzard AH: {realm_key} (house {house}): {result['items']} items, "
+                          f"{result['removed']} removed", flush=True)
+            except _Backoff:
+                raise
+            except Exception as e:
+                print(f"Blizzard AH: {realm_key} (house {house}) failed: {type(e).__name__}: {e}", flush=True)
+                continue
+            with _write_lock, closing(connect()) as conn, conn:
+                conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (meta_key, modified))
+    return stored
+
+
+def _auction_loop() -> None:
+    time.sleep(5)
+    while True:
+        wait = AH_CHECK_INTERVAL
+        try:
+            fetch_auction_houses()
+        except _Backoff as e:
+            print(f"Blizzard AH paused for 15 minutes: {e}", flush=True)
+            wait = 900
+        except Exception as e:
+            print(f"Blizzard AH check failed: {type(e).__name__}: {e}", flush=True)
+        time.sleep(wait)
+
+
+if BLIZZARD_AUCTIONS:
+    threading.Thread(target=_auction_loop, daemon=True, name="blizzard-ah").start()
 
 
 @app.get("/icons/{name}.jpg", include_in_schema=False)

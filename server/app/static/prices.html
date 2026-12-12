@@ -170,7 +170,7 @@
 <header>
   <div class="container">
     <h1>Auction House prices</h1>
-    <p class="lead">Every item from the latest scans players have shared. Prices are per item, and each one shows when it was last scanned.</p>
+    <p class="lead">Every item on the Auction House, from Blizzard's data, updated every hour. Prices are per item.</p>
     <div class="status" id="status" aria-live="polite">
       <span class="dot" id="status-dot"></span>
       <span id="status-text">Loading…</span>
@@ -195,7 +195,7 @@
           <th class="num" data-sort="median"><button type="button">Median</button></th>
           <th class="num hide-sm" data-sort="max"><button type="button">Highest</button></th>
           <th class="num hide-sm" data-sort="qty"><button type="button">Listed</button></th>
-          <th data-sort="seen"><button type="button">Scanned</button></th>
+          <th data-sort="seen"><button type="button">Updated</button></th>
         </tr>
       </thead>
       <tbody id="rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
@@ -280,7 +280,7 @@
     const r = rulesets.find(x => x.realm_key === state.ruleset);
     if (!r) {
       els.dot.style.background = "var(--old)";
-      els.text.textContent = rulesets.length ? "Pick a ruleset." : "No scans have been shared yet.";
+      els.text.textContent = rulesets.length ? "Pick a ruleset." : "No prices yet.";
       els.hint.textContent = "";
       return;
     }
@@ -290,9 +290,9 @@
     els.text.textContent = "";
     const strong = el("strong", null, `Last updated ${ago(last)}`);
     const when = new Date(last * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-    els.text.append(strong, el("span", "muted", ` · newest scan on ${name} ${faction}, ${when}`));
+    els.text.append(strong, el("span", "muted", ` · ${name} ${faction}, ${when}`));
     const hours = (Date.now() / 1000 - last) / 3600;
-    els.hint.textContent = hours >= 3 ? "Want fresher prices? Run a Full Scan in game." : "";
+    els.hint.textContent = hours >= 3 ? "Prices are older than usual. Blizzard's data may be delayed." : "";
   }
 
   function renderSortHeaders() {
@@ -328,7 +328,7 @@
   async function load(append) {
     if (!state.ruleset) {
       els.rows.innerHTML = "";
-      const tr = el("tr"); const td = el("td", "empty", "No scans have been shared yet. Run a Full Scan in game to add the first one.");
+      const tr = el("tr"); const td = el("td", "empty", "No prices yet.");
       td.colSpan = 6; tr.appendChild(td); els.rows.appendChild(tr);
       els.count.textContent = ""; els.more.hidden = true;
       return;

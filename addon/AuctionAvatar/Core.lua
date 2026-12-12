@@ -10,7 +10,7 @@ local DEFAULTS = {
   scans = {},       -- [houseKey] = { ruleset, faction, scannedAt, data, names, pending }; houseKey like "US PvE-Neutral"
   seen = {},        -- [rulesetKey] = last login time; the companion reports these for usage stats
   lastNewest = {},  -- [rulesetKey] = newest scan time we've already told the player about
-  lastNudge = {},   -- [rulesetKey] = when we last suggested a Full Scan (at most once an hour)
+  lastNudge = {},   -- [rulesetKey] = when we last warned about old prices (at most once an hour)
   settings = {
     showQuantity = true,
     showAge = true,
@@ -129,20 +129,21 @@ local function LoadPrices()
   end
 end
 
-local STALE_AFTER = 3 * 3600  -- prices older than this get a "run a Full Scan" nudge
+local STALE_AFTER = 3 * 3600  -- Blizzard updates hourly, so prices older than this mean the app isn't running
 local NUDGE_EVERY = 3600      -- don't repeat that nudge on every /reload
 
 -- One chat line after login or /reload: new prices, old prices, or a scan that's on its way up.
+-- Prices normally come from Blizzard's Auction House data (hourly), downloaded by the app.
 local function LoginMessage(key, justUploaded)
   if justUploaded then
     ns.Print("Your scan is saved. The app uploads it in a few seconds, so everyone on " .. justUploaded .. " gets it.")
   elseif not ns.newestScan then
-    ns.Print("No prices yet for " .. key .. ". Keep the Auction Avatar app running, or open the Auction House and click Full Scan on the Auction Avatar tab.")
+    ns.Print("No prices yet for " .. key .. ". Start the Auction Avatar app: it downloads prices from Blizzard's Auction House data every hour, then /reload.")
   elseif ns.newestScan > (AuctionAvatarDB.lastNewest[key] or 0) and time() - ns.newestScan < STALE_AFTER then
-    ns.Print(("New prices loaded. Newest scan on %s: %s ago."):format(key, ns.FormatAge(ns.newestScan)))
+    ns.Print(("New prices loaded for %s, from %s ago."):format(key, ns.FormatAge(ns.newestScan)))
   elseif time() - ns.newestScan >= STALE_AFTER and time() - (AuctionAvatarDB.lastNudge[key] or 0) >= NUDGE_EVERY then
     AuctionAvatarDB.lastNudge[key] = time()
-    ns.Print(("Prices on %s are %s old. Open the Auction House and click Full Scan on the Auction Avatar tab to refresh them for everyone."):format(key, ns.FormatAge(ns.newestScan)))
+    ns.Print(("Prices on %s are %s old. Check that the Auction Avatar app is running, then /reload. (Want them right now? Click Full Scan on the Auction Avatar tab.)"):format(key, ns.FormatAge(ns.newestScan)))
   end
   if ns.newestScan then AuctionAvatarDB.lastNewest[key] = ns.newestScan end
 end
@@ -192,14 +193,14 @@ SlashCmdList.AUCTIONAVATAR = function(msg)
     local key = ns.RulesetKey()
     local mine = AuctionAvatarDB.scans[key]
     ns.Print(("Ruleset: %s | %d items with prices"):format(key, CountPrices()))
-    ns.Print("Newest scan on your ruleset: " .. (ns.newestScan and (ns.FormatAge(ns.newestScan) .. " ago") or "none yet (is the companion app running?)"))
-    ns.Print("Your last scan: " .. (mine and (ns.FormatAge(mine.scannedAt) .. " ago") or "never"))
+    ns.Print("Prices updated: " .. (ns.newestScan and (ns.FormatAge(ns.newestScan) .. " ago") or "not yet (is the Auction Avatar app running?)"))
+    if mine then ns.Print("Your last scan: " .. ns.FormatAge(mine.scannedAt) .. " ago") end
     if ns.CurrentHouse() then
       ns.Print("Auction House open: " .. ns.CurrentHouse() .. (ns.CurrentHouse() ~= UnitFactionGroup("player") and " (scans go to the website only)" or ""))
     end
   else
     ns.Print("/aav status - show data status")
-    ns.Print("/aav scan - full AH scan (AH must be open)")
+    ns.Print("/aav scan - optional: scan the AH yourself for up-to-the-minute prices (AH must be open)")
     ns.Print("/aav upload - send your last scan now (reloads the UI)")
     ns.Print("/aav messages - turn the price message after login and /reload on or off")
   end

@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Auction Avatar
-## Notes: Shows lowest AH buyout in item tooltips, scans the AH, and syncs prices with a shared server (via the companion app).
+## Notes: Shows Auction House prices in item tooltips, updated hourly from Blizzard's AH data by the companion app. Optional full scans for up-to-the-minute prices.
 ## Version: 0.1.0
 ## SavedVariables: AuctionAvatarDB
 ## OptionalDeps: Auctionator

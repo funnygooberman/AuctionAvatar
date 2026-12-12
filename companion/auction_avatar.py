@@ -2,10 +2,12 @@
 
 WoW addons can't use the internet, so this runs alongside the game and:
   * Installs/updates the addon from the bundled addon/AuctionAvatar folder, if present.
-  * Uploads: watches WTF/Account/*/SavedVariables/AuctionAvatar.lua for new scans
-    (written when you /reload or log out) and sends them to the server.
-  * Downloads: fetches the latest prices from the server every few minutes and writes
+  * Downloads: fetches the latest prices from the server and writes
     Interface/AddOns/AuctionAvatar/Data.lua, which the addon loads on login or /reload.
+    The server reads Blizzard's Auction House data every hour, so no one has to scan.
+  * Uploads (optional): watches WTF/Account/*/SavedVariables/AuctionAvatar.lua for scans
+    players made themselves (written when you /reload or log out) and sends them to the
+    server, for prices fresher than Blizzard's hourly data.
   * Reports usage: a random install id (made here, not tied to any account), the app version,
     the OS, and the rulesets played. This powers the server's usage dashboard.
   * Updates itself: checks the server for a newer release at startup and every few hours, and
@@ -716,6 +718,20 @@ class Companion:
                     realms.update(k for k in db[section] if isinstance(k, str))
         return sorted(realms)[:20]
 
+    def last_played(self) -> str | None:
+        """The ruleset key (like "US PvE-Horde") logged into most recently, or None."""
+        best, best_at = None, 0
+        for path in self.saved_variables_files():
+            try:
+                seen = (parse_saved_variables(path).get("AuctionAvatarDB") or {}).get("seen")
+            except Exception:
+                continue
+            if isinstance(seen, dict):
+                for key, at in seen.items():
+                    if isinstance(key, str) and isinstance(at, (int, float)) and at > best_at:
+                        best, best_at = key, at
+        return best
+
     def ping(self) -> None:
         """Usage report for the dashboard. Failures are ignored; it never blocks prices."""
         if time.time() < self.next_ping:
@@ -1295,7 +1311,7 @@ class AppWindow:
             self.companion.update_now.set()
 
     def open_market(self) -> None:
-        """Opens the website's market page, on the ruleset of the last scan uploaded from here."""
+        """Opens the website's market page, on the ruleset last uploaded or played here."""
         server = (self.info.get("server") or (self.config or {}).get("server_url") or "").rstrip("/")
         if not server.startswith(("https://", "http://")):
             messagebox.showinfo("Not connected yet", "The app isn't connected to the price server yet.",
@@ -1303,6 +1319,11 @@ class AppWindow:
             return
         url = server + "/market"
         realm = (self.info.get("upload") or {}).get("realm")
+        if not realm and self.companion:
+            try:
+                realm = self.companion.last_played()
+            except Exception:
+                realm = None
         if realm:
             url += "?ruleset=" + urllib.parse.quote(realm)
         webbrowser.open(url)
@@ -1393,7 +1414,8 @@ class AppWindow:
             items = f"{up['items']:,} items" if isinstance(up.get("items"), int) else "done"
             text = f"Uploaded {up['realm']} ({items}) {ago(up['at'])}."
         else:
-            text = "None yet. In game, run a Full Scan at the Auction House, then click Upload."
+            text = ("None, and none needed: prices come from Blizzard every hour. For prices from "
+                    "right now, click Full Scan on the Auction Avatar tab in game, then Upload.")
         self.values["scans"].configure(text=text)
 
         auto = (self.config or {}).get("auto_update", True) is not False

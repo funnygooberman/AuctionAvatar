@@ -1,7 +1,8 @@
 # Auction Avatar
 
-Shows the lowest Auction House buyout under every item tooltip, adds a **Full Scan** button to the
-Auction House, and shares scan results with everyone through a server you host.
+Shows Auction House prices under every item tooltip in WoW: Forever. A server you host reads every
+Auction House from Blizzard's API each hour; players can also run a **Full Scan** in game and share
+it for prices fresher than the hourly update.
 
 ## How it fits together
 
@@ -9,7 +10,8 @@ WoW addons **cannot access the internet**. Blizzard blocks it. Like TradeSkillMa
 uses a small companion program that runs next to the game and moves data through files:
 
 ```
- Scan in AH ─▶ Upload (reload) ─▶ SavedVariables/AuctionAvatar.lua ─▶ companion ─▶ POST /api/scans ─▶ server
+ Blizzard API (hourly) ─────────────────────────────────────────────────────────────────────▶ server
+ Scan in AH ─▶ Upload (reload) ─▶ SavedVariables/AuctionAvatar.lua ─▶ companion ─▶ POST /api/scans ─▶ server  (optional)
  Tooltip   ◀─ login/reload ◀─ AddOns/AuctionAvatar/Data.lua ◀─ companion ◀─ GET /api/prices ◀─ server
 ```
 
@@ -103,15 +105,30 @@ falling prices, items selling out or flooding the market, and the biggest market
 item on either page opens its daily price history. The server keeps one snapshot per item per day
 for `HISTORY_DAYS` (default 90), so price changes appear after a day of scans.
 
-**Item icons, categories and vendor prices** are looked up in the background, about one item a
-second, and kept (icons in `data/icons`). They come from Blizzard's game data API:
+### Prices from Blizzard's API
+
+The server reads WoW: Forever's Auction Houses from Blizzard's API: every ruleset's Alliance, Horde
+and Blackwater house. It checks every 5 minutes (`AH_CHECK_INTERVAL`) and downloads a house only when
+Blizzard has published new data, about once an hour. Each house is stored like a full scan, so
+history, the market page and the companion's downloads work the same way. Player scans are still
+accepted; whichever is newer sets the prices.
+
+It also looks up item icons, categories and vendor prices in the background, about one item a
+second, and keeps them (icons in `data/icons`). Blizzard doesn't have info for every item; those
+show a "?" icon.
+
+**Setup:**
 1. Log in at [develop.battle.net](https://develop.battle.net), open **API Access**, and create a
    client. Any name works; the redirect URL isn't used, so `https://localhost` is fine.
 2. Put its ID and secret in `.env` as `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET`, then run
    `docker compose up -d`.
-3. `docker compose logs api | grep "Item info"` shows the progress: one line per 50 items.
+3. Check it's working: `docker compose logs api | grep -E "Blizzard AH|Item info"`.
+4. `docker compose exec api python -m app.blizzard_probe` lists the Auction Houses and compares each
+   with recent player scans, if Blizzard ever changes how they're numbered.
 
-Without the keys the server tries Wowhead instead, which blocks most servers in data centers.
+The API isn't documented by Blizzard and may change. Which house belongs to which ruleset is in
+`AH_HOUSES` in `server/app/main.py`. Without the keys, prices come only from player scans, and item
+info falls back to Wowhead, which blocks most servers in data centers.
 
 ### Publishing a new version for download
 

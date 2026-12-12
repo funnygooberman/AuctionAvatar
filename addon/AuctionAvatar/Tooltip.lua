@@ -26,7 +26,7 @@ local function AddPriceLines(tooltip, itemID)
   local settings = AuctionAvatarDB and AuctionAvatarDB.settings or {}
   local info = {}
   if settings.showQuantity ~= false then info[#info + 1] = p[2] .. " listed" end
-  if settings.showAge ~= false then info[#info + 1] = "scanned " .. ns.FormatAge(p[3]) .. " ago" end
+  if settings.showAge ~= false then info[#info + 1] = "updated " .. ns.FormatAge(p[3]) .. " ago" end
   if #info > 0 then
     tooltip:AddLine(table.concat(info, ", "), GREY[1], GREY[2], GREY[3])
   end
