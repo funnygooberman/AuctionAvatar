@@ -49,6 +49,9 @@ In game:
   faction and region shares one Auction House, so prices are kept per ruleset and faction, for
   example `US PvE-Horde`. Scans made at the neutral Blackwater Auction House are filed under
   your own faction.
+- After login or `/reload`, one chat line says whether new prices were loaded, or that prices on
+  your ruleset are more than 3 hours old and a Full Scan would help (at most once an hour). It
+  stays quiet when nothing changed. `/aav messages` turns it off or on.
 - `/aav status` shows how many prices are loaded and how old they are.
 
 ## 2. Host the server on DigitalOcean
@@ -76,6 +79,12 @@ The server's home page has one download each for Windows and Mac, setup steps, a
 rulesets with price data. Each download is a zip containing the companion app, the addon, and a
 readme. The server adds a `config.json` to the zip as it's downloaded, already filled in with your
 server's address and the shared upload key, so players don't need to edit anything.
+
+The **Prices** page (`/prices`) lets anyone search a ruleset's items by name or item ID, and sort
+by lowest, median or highest price, quantity listed, or scan time. A status bar shows when the
+newest scan on that ruleset was made; the home page shows the newest scan on any ruleset. Item
+names and quality come from players' scans (apps from v1.0.3 on send them), so items from older
+scans show only their ID until someone scans again.
 
 ### Publishing a new version for download
 

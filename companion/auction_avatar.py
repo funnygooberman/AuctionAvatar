@@ -487,9 +487,11 @@ class Companion:
                 scanned_at = int(scan.get("scannedAt") or 0)
                 if scanned_at <= self.state["uploaded"].get(realm_key, 0) or not scan.get("data"):
                     continue
+                payload = {"realm_key": realm_key, "scanned_at": scanned_at, "data": scan["data"]}
+                if isinstance(scan.get("names"), str) and scan["names"]:
+                    payload["names"] = scan["names"]  # item names, for the website's price search
                 try:
-                    res = http_json(f"{self.server}/api/scans",
-                                    {"realm_key": realm_key, "scanned_at": scanned_at, "data": scan["data"]},
+                    res = http_json(f"{self.server}/api/scans", payload,
                                     api_key=self.api_key, extra_headers={"X-Install-Id": self.install_id})
                     self.state["uploaded"][realm_key] = scanned_at
                     self.save_state()

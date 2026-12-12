@@ -81,7 +81,8 @@ local function Summarize(listings)
   return pairsList[1][1], total, median, pairsList[#pairsList][1]
 end
 
-local function FinishScan(results)
+-- names = { [itemID] = { name, quality } } for the website's price search.
+local function FinishScan(results, names)
   local now = time()
   local parts, count = {}, 0
   for itemID, listings in pairs(results) do
@@ -97,6 +98,13 @@ local function FinishScan(results)
     faction = UnitFactionGroup("player"),
     scannedAt = now,
     data = table.concat(parts, ";"),
+    names = (function()
+      local lines = {}
+      for itemID, n in pairs(names or {}) do
+        lines[#lines + 1] = itemID .. "\t" .. n[2] .. "\t" .. n[1]
+      end
+      return table.concat(lines, "\n")
+    end)(),
     pending = true,  -- cleared after the next reload, once it has been written to disk
   }
 
@@ -111,13 +119,14 @@ local function ReadResults()
   local myGen = generation
   local total = C_AuctionHouse.GetNumReplicateItems() or 0
   local results = {}
+  local names = {}
   local i = 0
 
   local function step()
     if myGen ~= generation then return end -- aborted (AH closed)
     local stop = math.min(i + CHUNK_SIZE, total) - 1
     for idx = i, stop do
-      local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(idx)
+      local name, _, count, quality, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(idx)
       -- The AH sometimes returns entries for items that don't exist; skip them.
       if itemID and buyout and buyout > 0 and count and count > 0 and C_Item.DoesItemExistByID(itemID) then
         local listings = results[itemID]
@@ -127,6 +136,9 @@ local function ReadResults()
         end
         listings[#listings + 1] = math.floor(buyout / count)
         listings[#listings + 1] = count
+        if not names[itemID] and type(name) == "string" and name ~= "" then
+          names[itemID] = { name, quality or 1 }
+        end
       end
     end
     i = stop + 1
@@ -135,7 +147,7 @@ local function ReadResults()
       SetProgress(i, total)
       C_Timer.After(0, step)
     else
-      FinishScan(results)
+      FinishScan(results, names)
     end
   end
 

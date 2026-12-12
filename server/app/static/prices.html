@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Prices · Auction Avatar</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f6f6f7;
+    --border: #e4e4e7;
+    --text: #18181b;
+    --muted: #71717a;
+    --accent: #4f46e5;
+    --accent-hover: #4338ca;
+    --accent-text: #ffffff;
+    --ok: #16a34a;
+    --warn: #d97706;
+    --old: #a1a1aa;
+    --horde: #dc2626;
+    --alliance: #2563eb;
+    /* coin and item-quality colors, darkened so they read on a light background */
+    --gold: #a16207; --silver: #71717a; --copper: #b45309;
+    --q0: #71717a; --q1: #18181b; --q2: #15803d; --q3: #0369a1; --q4: #7e22ce; --q5: #c2410c; --q6: #a16207; --q7: #0e7490;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #09090b;
+      --surface: #131316;
+      --border: #27272a;
+      --text: #fafafa;
+      --muted: #a1a1aa;
+      --accent: #818cf8;
+      --accent-hover: #a5b4fc;
+      --accent-text: #0b0b0f;
+      --old: #52525b;
+      --horde: #f87171;
+      --alliance: #60a5fa;
+      --gold: #facc15; --silver: #d4d4d8; --copper: #e0915a;
+      --q0: #9d9d9d; --q1: #fafafa; --q2: #1eff00; --q3: #3d9bff; --q4: #b46bf5; --q5: #ff8000; --q6: #e6cc80; --q7: #00ccff;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg); color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  .container { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    background: color-mix(in srgb, var(--bg) 80%, transparent);
+    backdrop-filter: saturate(180%) blur(12px);
+    -webkit-backdrop-filter: saturate(180%) blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  nav .container { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; text-decoration: none; }
+  .logo {
+    width: 26px; height: 26px; border-radius: 7px; background: var(--accent);
+    display: grid; place-items: center; color: var(--accent-text);
+  }
+  .nav-links { display: flex; gap: 24px; font-size: 14px; }
+  .nav-links a { color: var(--muted); text-decoration: none; }
+  .nav-links a:hover, .nav-links a[aria-current="page"] { color: var(--text); }
+
+  header { padding: 56px 0 28px; }
+  h1 { font-size: clamp(30px, 4vw, 40px); line-height: 1.1; letter-spacing: -0.03em; margin: 0 0 10px; font-weight: 700; }
+  .lead { color: var(--muted); margin: 0; max-width: 620px; }
+
+  /* Status */
+  .status {
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 12px; row-gap: 4px;
+    margin-top: 22px; padding: 14px 18px; border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--border); font-size: 14px;
+  }
+  .status .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--old); flex: none; }
+  .status strong { font-weight: 600; }
+  .status .muted { color: var(--muted); }
+  .status .scan-hint { color: var(--muted); text-align: right; }
+
+  /* Controls */
+  .tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 28px 0 14px; }
+  select, .search {
+    height: 40px; padding: 0 12px; border-radius: 9px; font: inherit; font-size: 14px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  }
+  .search { flex: 1; min-width: 220px; max-width: 420px; }
+  select:focus, .search:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+  .count { color: var(--muted); font-size: 14px; margin-left: auto; }
+
+  /* Table */
+  .table-wrap { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 11px 16px; }
+  th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface); border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th button {
+    font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  th button:hover { color: var(--text); }
+  th[aria-sort] button { color: var(--text); }
+  th[aria-sort="ascending"] button::after { content: "↑"; }
+  th[aria-sort="descending"] button::after { content: "↓"; }
+  tbody tr + tr td { border-top: 1px solid var(--border); }
+  tbody tr:hover td { background: color-mix(in srgb, var(--surface) 70%, transparent); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th.num button { flex-direction: row-reverse; }
+  .item-name { font-weight: 550; }
+  .item-id { color: var(--muted); font-size: 12px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .unnamed { color: var(--muted); font-weight: 400; }
+  .q0 { color: var(--q0); } .q1 { color: var(--q1); } .q2 { color: var(--q2); } .q3 { color: var(--q3); }
+  .q4 { color: var(--q4); } .q5 { color: var(--q5); } .q6 { color: var(--q6); } .q7 { color: var(--q7); }
+  .coin { margin-left: 4px; }
+  .coin:first-child { margin-left: 0; }
+  .coin i { font-style: normal; font-size: 11px; font-weight: 650; margin-left: 1px; }
+  .coin.g i { color: var(--gold); } .coin.s i { color: var(--silver); } .coin.c i { color: var(--copper); }
+  .none { color: var(--muted); }
+  .age { color: var(--muted); white-space: nowrap; }
+  .empty { padding: 40px 18px; text-align: center; color: var(--muted); }
+  .more { display: flex; justify-content: center; margin: 18px 0 0; }
+  .btn {
+    height: 40px; padding: 0 18px; border-radius: 9px; font: inherit; font-size: 14px; font-weight: 550; cursor: pointer;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  }
+  .btn:hover { background: var(--surface); }
+  .note { color: var(--muted); font-size: 13px; margin: 14px 0 0; }
+
+  footer { border-top: 1px solid var(--border); padding: 28px 0 48px; margin-top: 64px; color: var(--muted); font-size: 13px; }
+  footer .container { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+  @media (max-width: 820px) {
+    header { padding: 36px 0 20px; }
+    .nav-links { gap: 16px; }
+    th, td { padding: 10px 10px; }
+    .hide-sm { display: none; }
+    .status { grid-template-columns: auto 1fr; align-items: start; }
+    .status .dot { margin-top: 7px; }
+    .status .scan-hint { grid-column: 2; text-align: left; }
+    .count { margin-left: 0; width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="container">
+    <a class="brand" href="/">
+      <span class="logo" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+      </span>
+      Auction Avatar
+    </a>
+    <div class="nav-links">
+      <a href="/prices" aria-current="page">Prices</a>
+      <a href="/#download">Download</a>
+      <a href="/#setup">Setup</a>
+    </div>
+  </div>
+</nav>
+
+<header>
+  <div class="container">
+    <h1>Auction House prices</h1>
+    <p class="lead">Every item from the latest scans players have shared. Prices are per item, and each one shows when it was last scanned.</p>
+    <div class="status" id="status" aria-live="polite">
+      <span class="dot" id="status-dot"></span>
+      <span id="status-text">Loading…</span>
+      <span class="scan-hint" id="status-hint"></span>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <div class="tools">
+    <select id="ruleset" aria-label="Ruleset and faction"></select>
+    <input class="search" id="q" type="search" placeholder="Search items by name or ID" aria-label="Search items" autocomplete="off">
+    <span class="count" id="count"></span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th data-sort="name"><button type="button">Item</button></th>
+          <th class="num" data-sort="min"><button type="button">Lowest</button></th>
+          <th class="num" data-sort="median"><button type="button">Median</button></th>
+          <th class="num hide-sm" data-sort="max"><button type="button">Highest</button></th>
+          <th class="num hide-sm" data-sort="qty"><button type="button">Listed</button></th>
+          <th data-sort="seen"><button type="button">Scanned</button></th>
+        </tr>
+      </thead>
+      <tbody id="rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+    </table>
+  </div>
+  <div class="more" id="more" hidden><button class="btn" type="button" id="more-btn">Show more</button></div>
+  <p class="note">Item names come from players' scans, so items from older scans may show only their ID until someone scans again. Median is weighted by quantity.</p>
+</main>
+
+<footer>
+  <div class="container">
+    <span>Auction Avatar · <a href="/#privacy">Privacy</a> · <a href="https://github.com/funnygooberman/AuctionAvatar" target="_blank" rel="noopener">Source code</a></span>
+    <span>Not affiliated with Blizzard Entertainment.</span>
+  </div>
+</footer>
+
+<script>
+  const PAGE = 50;
+  const els = {
+    ruleset: document.getElementById("ruleset"), q: document.getElementById("q"),
+    rows: document.getElementById("rows"), count: document.getElementById("count"),
+    more: document.getElementById("more"), moreBtn: document.getElementById("more-btn"),
+    dot: document.getElementById("status-dot"), text: document.getElementById("status-text"),
+    hint: document.getElementById("status-hint"),
+  };
+  const params = new URLSearchParams(location.search);
+  const state = {
+    ruleset: params.get("ruleset") || "", q: params.get("q") || "",
+    sort: params.get("sort") || "name", dir: params.get("dir") || "asc",
+    offset: 0, total: 0, request: 0,
+  };
+  let rulesets = [];
+
+  function ago(epoch) {
+    const s = Math.max(0, Date.now() / 1000 - epoch);
+    if (s < 3600) return Math.max(1, Math.floor(s / 60)) + " min ago";
+    if (s < 86400) return Math.floor(s / 3600) + " h ago";
+    const d = Math.floor(s / 86400);
+    return d + (d === 1 ? " day ago" : " days ago");
+  }
+  function freshness(epoch) {
+    const h = (Date.now() / 1000 - epoch) / 3600;
+    return h < 3 ? "var(--ok)" : h < 24 ? "var(--warn)" : "var(--old)";
+  }
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function money(copper) {
+    const frag = document.createDocumentFragment();
+    if (copper == null) { frag.appendChild(el("span", "none", "–")); return frag; }
+    const g = Math.floor(copper / 10000), s = Math.floor(copper / 100) % 100, c = copper % 100;
+    const parts = [];
+    if (g) parts.push([g.toLocaleString(), "g"]);
+    if (s || (g && c)) parts.push([s, "s"]);
+    if (c || !parts.length) parts.push([c, "c"]);
+    for (const [n, unit] of parts) {
+      const span = el("span", "coin " + unit, String(n));
+      span.appendChild(el("i", null, unit));
+      frag.appendChild(span);
+    }
+    return frag;
+  }
+  function splitKey(key) {
+    const i = key.lastIndexOf("-");
+    return i > 0 ? [key.slice(0, i), key.slice(i + 1)] : [key, ""];
+  }
+
+  function syncUrl() {
+    const p = new URLSearchParams();
+    if (state.ruleset) p.set("ruleset", state.ruleset);
+    if (state.q) p.set("q", state.q);
+    if (state.sort !== "name") p.set("sort", state.sort);
+    if (state.dir !== "asc") p.set("dir", state.dir);
+    history.replaceState(null, "", "/prices" + (p.toString() ? "?" + p : ""));
+  }
+
+  function renderStatus() {
+    const r = rulesets.find(x => x.realm_key === state.ruleset);
+    if (!r) {
+      els.dot.style.background = "var(--old)";
+      els.text.textContent = rulesets.length ? "Pick a ruleset." : "No scans have been shared yet.";
+      els.hint.textContent = "";
+      return;
+    }
+    const last = r.last_scan || r.last_seen;
+    const [name, faction] = splitKey(r.realm_key);
+    els.dot.style.background = freshness(last);
+    els.text.textContent = "";
+    const strong = el("strong", null, `Last updated ${ago(last)}`);
+    const when = new Date(last * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    els.text.append(strong, el("span", "muted", ` · newest scan on ${name} ${faction}, ${when}`));
+    const hours = (Date.now() / 1000 - last) / 3600;
+    els.hint.textContent = hours >= 3 ? "Want fresher prices? Run a Full Scan in game." : "";
+  }
+
+  function renderSortHeaders() {
+    document.querySelectorAll("th[data-sort]").forEach(th => {
+      if (th.dataset.sort === state.sort) th.setAttribute("aria-sort", state.dir === "asc" ? "ascending" : "descending");
+      else th.removeAttribute("aria-sort");
+    });
+  }
+
+  function row(item) {
+    const tr = el("tr");
+    const nameTd = el("td");
+    if (item.name) {
+      nameTd.appendChild(el("span", "item-name q" + Math.min(7, Math.max(0, item.quality ?? 1)), item.name));
+    } else {
+      nameTd.appendChild(el("span", "item-name unnamed", "Unnamed item"));
+    }
+    nameTd.appendChild(el("span", "item-id", "#" + item.id));
+    const cells = [nameTd];
+    for (const [value, cls] of [[item.min, "num"], [item.median, "num"], [item.max, "num hide-sm"]]) {
+      const td = el("td", cls); td.appendChild(money(value)); cells.push(td);
+    }
+    cells.push(el("td", "num hide-sm", item.qty.toLocaleString()));
+    cells.push(el("td", "age", ago(item.seen)));
+    tr.append(...cells);
+    return tr;
+  }
+
+  async function load(append) {
+    if (!state.ruleset) {
+      els.rows.innerHTML = "";
+      const tr = el("tr"); const td = el("td", "empty", "No scans have been shared yet. Run a Full Scan in game to add the first one.");
+      td.colSpan = 6; tr.appendChild(td); els.rows.appendChild(tr);
+      els.count.textContent = ""; els.more.hidden = true;
+      return;
+    }
+    const id = ++state.request;
+    if (!append) state.offset = 0;
+    const p = new URLSearchParams({ ruleset: state.ruleset, q: state.q, sort: state.sort, dir: state.dir, limit: PAGE, offset: state.offset });
+    let data;
+    try {
+      const res = await fetch("/api/items?" + p);
+      if (!res.ok) throw new Error(res.status);
+      data = await res.json();
+    } catch (e) {
+      if (id !== state.request) return;
+      els.rows.innerHTML = '<tr><td colspan="6" class="empty">Couldn\'t load prices. Try again in a moment.</td></tr>';
+      return;
+    }
+    if (id !== state.request) return;  // a newer search finished first
+    if (!append) els.rows.textContent = "";
+    state.total = data.total;
+    state.offset += data.items.length;
+    if (!data.total) {
+      const tr = el("tr");
+      const td = el("td", "empty", state.q ? `No items match “${state.q}”.` : "No prices for this ruleset yet.");
+      td.colSpan = 6; tr.appendChild(td); els.rows.appendChild(tr);
+    }
+    for (const item of data.items) els.rows.appendChild(row(item));
+    els.count.textContent = data.total
+      ? `${data.total.toLocaleString()} item${data.total === 1 ? "" : "s"}` + (state.offset < data.total ? `, showing ${state.offset.toLocaleString()}` : "")
+      : "";
+    els.more.hidden = state.offset >= data.total;
+  }
+
+  document.querySelectorAll("th[data-sort] button").forEach(btn => btn.addEventListener("click", () => {
+    const key = btn.parentElement.dataset.sort;
+    if (state.sort === key) state.dir = state.dir === "asc" ? "desc" : "asc";
+    else { state.sort = key; state.dir = key === "name" ? "asc" : key === "seen" ? "desc" : "asc"; }
+    renderSortHeaders(); syncUrl(); load(false);
+  }));
+  let timer;
+  els.q.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { state.q = els.q.value.trim(); syncUrl(); load(false); }, 250);
+  });
+  els.ruleset.addEventListener("change", () => {
+    state.ruleset = els.ruleset.value; syncUrl(); renderStatus(); load(false);
+  });
+  els.moreBtn.addEventListener("click", () => load(true));
+  // Keep the "Last updated" text current while the page is open.
+  setInterval(renderStatus, 60000);
+
+  els.q.value = state.q;
+  renderSortHeaders();
+  fetch("/api/realms").then(r => r.json()).then(data => {
+    rulesets = data.sort((a, b) => (b.last_scan || b.last_seen) - (a.last_scan || a.last_seen));
+    for (const r of rulesets) {
+      const [name, faction] = splitKey(r.realm_key);
+      els.ruleset.appendChild(new Option(`${name} · ${faction}`, r.realm_key));
+    }
+    if (!rulesets.some(r => r.realm_key === state.ruleset)) state.ruleset = rulesets[0] ? rulesets[0].realm_key : "";
+    els.ruleset.value = state.ruleset;
+    els.ruleset.hidden = !rulesets.length;
+    syncUrl(); renderStatus(); load(false);
+  }).catch(() => {
+    els.text.textContent = "Couldn't load the price status.";
+    els.rows.innerHTML = '<tr><td colspan="6" class="empty">Couldn\'t load prices. Try again in a moment.</td></tr>';
+  });
+</script>
+</body>
+</html>

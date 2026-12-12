@@ -2,7 +2,9 @@
 
 POST /api/scans          upload a scan (X-Api-Key: PUBLIC_UPLOAD_KEY or one of UPLOAD_API_KEYS)
 GET  /api/prices         latest prices for all realms (?since=<version> to skip if unchanged)
-GET  /api/realms         summary per realm
+GET  /api/realms         summary per ruleset (items, newest scan)
+GET  /api/items          search one ruleset's prices (?ruleset=&q=&sort=&dir=&limit=&offset=)
+GET  /prices             price search page
 GET  /api/downloads      files available in DOWNLOADS_DIR
 GET  /download/{platform}  windows|mac: complete bundle with config.json added
 GET  /config.json        companion config for this server
@@ -126,6 +128,13 @@ def init_db() -> None:
                 PRIMARY KEY (day, platform)
             );
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            -- Item names and quality, as reported by players' scans (for the website)
+            CREATE TABLE IF NOT EXISTS items (
+                item_id    INTEGER PRIMARY KEY,
+                name       TEXT    NOT NULL,
+                quality    INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
             """
         )
         cols = {r[1] for r in conn.execute("PRAGMA table_info(scans)")}
@@ -192,6 +201,25 @@ class ScanUpload(BaseModel):
     realm_key: str = Field(min_length=3, max_length=120)
     scanned_at: int
     data: str = Field(max_length=20_000_000)
+    # Optional item names: one "itemID<TAB>quality<TAB>name" per line (newer apps send it)
+    names: str | None = Field(default=None, max_length=10_000_000)
+
+
+def parse_names(text: str) -> list[tuple[int, str, int]]:
+    out = []
+    for line in text.split("\n"):
+        parts = line.split("\t", 2)
+        if len(parts) != 3 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        item_id, quality, name = int(parts[0]), int(parts[1]), parts[2].strip()
+        if not (0 < item_id <= MAX_ITEM_ID and 0 <= quality <= 8 and 0 < len(name) <= 120):
+            continue
+        if any(ord(c) < 32 or c == "|" for c in name):  # "|" starts WoW color codes
+            continue
+        out.append((item_id, name, quality))
+        if len(out) > MAX_ENTRIES:
+            break
+    return out
 
 
 @app.get("/health")
@@ -202,6 +230,11 @@ def health():
 @app.get("/", include_in_schema=False)
 def index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+@app.get("/prices", include_in_schema=False)
+def prices_page():
+    return FileResponse(os.path.join(STATIC_DIR, "prices.html"))
 
 
 @app.get("/config.json", include_in_schema=False)
@@ -311,6 +344,7 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
     if not rows:
         raise HTTPException(status_code=400, detail="No valid price entries in data")
 
+    names = parse_names(scan.names) if scan.names else []
     uploader = "trusted" if trusted else ip_hash(ip)
     install_id = x_install_id if INSTALL_ID_RE.match(x_install_id) else None
     with _write_lock, closing(connect()) as conn, conn:
@@ -328,6 +362,13 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
             """,
             rows,
         )
+        if names:
+            conn.executemany(
+                "INSERT INTO items (item_id, name, quality, updated_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (item_id) DO UPDATE SET name = excluded.name, quality = excluded.quality, "
+                "updated_at = excluded.updated_at",
+                [(i, n, q, now) for i, n, q in names],
+            )
         version = conn.execute(
             "INSERT INTO scans (realm_key, scanned_at, item_count, uploaded_at, uploader, install_id) "
             "VALUES (?, ?, ?, ?, ?, ?)",
@@ -396,11 +437,57 @@ def get_prices(request: Request, since: int = 0):
 
 @app.get("/api/realms")
 def get_realms():
+    """One row per ruleset: items with current prices, and when the newest scan was made."""
+    cutoff = int(time.time()) - MAX_AGE_DAYS * 86400
     with closing(connect()) as conn:
         rows = conn.execute(
-            "SELECT realm_key, COUNT(*), MAX(seen_at) FROM prices GROUP BY realm_key ORDER BY realm_key"
+            "SELECT realm_key, COUNT(*), MAX(seen_at) FROM prices WHERE seen_at >= ? "
+            "GROUP BY realm_key ORDER BY realm_key", (cutoff,)
         ).fetchall()
-    return [{"realm_key": r[0], "items": r[1], "last_seen": r[2]} for r in rows]
+        scans = {rk: (last, n) for rk, last, n in conn.execute(
+            "SELECT realm_key, MAX(scanned_at), COUNT(*) FROM scans GROUP BY realm_key")}
+    return [{"realm_key": rk, "items": n, "last_seen": last_seen,
+             "last_scan": scans.get(rk, (last_seen, 0))[0], "scans": scans.get(rk, (None, 0))[1]}
+            for rk, n, last_seen in rows]
+
+
+ITEM_SORTS = {"name": "COALESCE(i.name, '~')", "min": "p.min_buyout", "median": "p.median_buyout",
+              "max": "p.max_buyout", "qty": "p.quantity", "seen": "p.seen_at"}
+
+
+@app.get("/api/items")
+def search_items(ruleset: str, q: str = "", sort: str = "name", dir: str = "asc",
+                 limit: int = 50, offset: int = 0):
+    """Searches one ruleset's current prices by item name or ID, for the website."""
+    order = ITEM_SORTS.get(sort)
+    if not order:
+        raise HTTPException(status_code=400, detail="Unknown sort")
+    direction = "DESC" if dir.lower() == "desc" else "ASC"
+    limit = max(1, min(limit, 100))
+    offset = max(0, offset)
+    where = ["p.realm_key = ?", "p.seen_at >= ?"]
+    args: list = [ruleset, int(time.time()) - MAX_AGE_DAYS * 86400]
+    q = q.strip()[:100]
+    if q:
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        if q.isdigit():
+            where.append("(i.name LIKE ? ESCAPE '\\' OR p.item_id = ?)")
+            args += [like, int(q)]
+        else:
+            where.append("i.name LIKE ? ESCAPE '\\'")
+            args.append(like)
+    base = "FROM prices p LEFT JOIN items i ON i.item_id = p.item_id WHERE " + " AND ".join(where)
+    with closing(connect()) as conn:
+        total = conn.execute("SELECT COUNT(*) " + base, args).fetchone()[0]
+        rows = conn.execute(
+            "SELECT p.item_id, i.name, i.quality, p.min_buyout, p.median_buyout, p.max_buyout, "
+            f"p.quantity, p.seen_at {base} ORDER BY {order} IS NULL, {order} {direction}, p.item_id "
+            "LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
+    return {
+        "total": total,
+        "items": [{"id": r[0], "name": r[1], "quality": r[2], "min": r[3], "median": r[4],
+                   "max": r[5], "qty": r[6], "seen": r[7]} for r in rows],
+    }
 
 
 # --------------------------------------------------------------------------- usage tracking

@@ -212,6 +212,11 @@
   .fresh { display: inline-flex; align-items: center; gap: 8px; }
   .fresh i { width: 7px; height: 7px; border-radius: 50%; background: var(--old); }
   .empty { padding: 36px 18px; text-align: center; color: var(--muted); }
+  .updated { display: inline-flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+  .updated .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--old); }
+  .updated strong { color: var(--text); font-weight: 600; }
+  td a.ruleset-link { text-decoration: none; font-weight: 550; }
+  td a.ruleset-link:hover { text-decoration: underline; }
 
   footer { border-top: 1px solid var(--border); padding: 28px 0 48px; color: var(--muted); font-size: 13px; }
   footer .container { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -239,6 +244,7 @@
       Auction Avatar
     </a>
     <div class="nav-links">
+      <a href="/prices">Prices</a>
       <a href="#download">Download</a>
       <a href="#setup">Setup</a>
       <a href="#realms">Rulesets</a>
@@ -349,7 +355,8 @@ xattr -dr com.apple.quarantine .
   <div class="container">
     <div class="section-head">
       <h2>Rulesets</h2>
-      <p>WoW Forever has no realms: everyone on the same ruleset and faction shares an Auction House. These have price data.</p>
+      <p>WoW Forever has no realms: everyone on the same ruleset and faction shares an Auction House. These have price data. <a href="/prices">Search every item's price</a>.</p>
+      <p class="updated" id="updated" hidden><span class="dot" id="updated-dot"></span><span id="updated-text"></span></p>
     </div>
 
     <div class="table-tools">
@@ -465,7 +472,11 @@ xattr -dr com.apple.quarantine .
       const tr = document.createElement("tr");
 
       const name = document.createElement("td");
-      name.textContent = r.realm;
+      const link = document.createElement("a");
+      link.className = "ruleset-link";
+      link.href = "/prices?ruleset=" + encodeURIComponent(r.key);
+      link.textContent = r.realm;
+      name.appendChild(link);
 
       const faction = document.createElement("td");
       const fspan = document.createElement("span");
@@ -498,11 +509,23 @@ xattr -dr com.apple.quarantine .
       return {
         realm: i > 0 ? r.realm_key.slice(0, i) : r.realm_key,
         faction: i > 0 ? r.realm_key.slice(i + 1) : "",
+        key: r.realm_key,
         items: r.items,
-        last_seen: r.last_seen,
+        last_seen: r.last_scan || r.last_seen,
       };
     }).sort((a, b) => b.last_seen - a.last_seen);
     renderRealms();
+    // "Last updated": the newest scan shared on any ruleset.
+    if (realms.length) {
+      const newest = realms[0];
+      const hours = (Date.now() / 1000 - newest.last_seen) / 3600;
+      document.getElementById("updated-dot").style.background = hours < 6 ? "var(--ok)" : hours < 48 ? "var(--warn)" : "var(--old)";
+      const text = document.getElementById("updated-text");
+      const strong = document.createElement("strong");
+      strong.textContent = "Last updated " + formatAge(newest.last_seen);
+      text.append(strong, ` · newest scan on ${newest.realm} ${newest.faction}`);
+      document.getElementById("updated").hidden = false;
+    }
   }).catch(() => {
     tbody.innerHTML = '<tr><td colspan="4" class="empty">Couldn\'t load rulesets.</td></tr>';
   });
