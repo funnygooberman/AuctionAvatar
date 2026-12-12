@@ -13,6 +13,8 @@ GET  /                   website
 GET  /admin/             usage dashboard (HTTP Basic auth, ADMIN_PASSWORD)
 GET  /admin/api/summary  dashboard data
 GET  /health
+
+Every hour, prices not seen in a scan for MAX_AGE_DAYS are deleted.
 """
 
 import gzip
@@ -56,6 +58,7 @@ MAX_ITEM_ID = 10_000_000
 MAX_PRICE = 100_000_000_000   # 10 million gold, in copper
 MAX_QUANTITY = 10_000_000
 MAX_SCAN_AGE = 2 * 86400      # reject scans older than 2 days
+CLEANUP_INTERVAL = 3600       # how often prices not seen in MAX_AGE_DAYS are deleted
 INSTALL_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 BUNDLES = {
@@ -377,6 +380,28 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
     # Rebuild the price list in the background, so it's ready before players' apps ask for it.
     threading.Thread(target=refresh_prices, args=(version,), daemon=True).start()
     return {"ok": True, "items": len(rows)}
+
+
+def cleanup_old_prices() -> int:
+    """Deletes prices not seen in a scan for MAX_AGE_DAYS (they're already hidden everywhere).
+    Item names and the upload log are kept."""
+    cutoff = int(time.time()) - MAX_AGE_DAYS * 86400
+    with _write_lock, closing(connect()) as conn, conn:
+        return conn.execute("DELETE FROM prices WHERE seen_at < ?", (cutoff,)).rowcount
+
+
+def _cleanup_loop() -> None:
+    while True:
+        try:
+            removed = cleanup_old_prices()
+            if removed:
+                print(f"Cleanup: removed {removed} prices not seen in {MAX_AGE_DAYS} days", flush=True)
+        except Exception as e:
+            print(f"Cleanup failed: {e}", flush=True)
+        time.sleep(CLEANUP_INTERVAL)
+
+
+threading.Thread(target=_cleanup_loop, daemon=True, name="cleanup").start()
 
 
 def refresh_prices(version: int) -> None:

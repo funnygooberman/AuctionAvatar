@@ -131,7 +131,8 @@ The download buttons stay greyed out until the files are there.
 - **Your own keys** (`UPLOAD_API_KEYS`) skip the rate limit. Never give them out.
 
 Prices are stored per **ruleset and faction** (for example `US PvE-Horde`). Items not seen in any scan for `MAX_AGE_DAYS`
-(default 14) are left out of downloads.
+(default 14) are left out of downloads and the website, and an hourly cleanup deletes them from the database.
+Item names are kept, so an item that comes back shows its name straight away.
 
 ## Usage dashboard
 
