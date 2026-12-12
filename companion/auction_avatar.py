@@ -35,6 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import webbrowser
 import zipfile
 from datetime import datetime
 
@@ -1123,6 +1124,8 @@ class AppWindow:
                    command=self.open_addon_folder).pack(side="left")
         ttk.Button(self.actions, text="Open app folder", style="Subtle.TButton",
                    command=lambda: open_folder(BASE_DIR)).pack(side="left", padx=(8, 0))
+        ttk.Button(self.actions, text="Open market", style="Subtle.TButton",
+                   command=self.open_market).pack(side="right")
 
         # Activity log
         log_card = self.card(outer)
@@ -1290,6 +1293,19 @@ class AppWindow:
         if self.companion:
             log("Checking for updates...")
             self.companion.update_now.set()
+
+    def open_market(self) -> None:
+        """Opens the website's market page, on the ruleset of the last scan uploaded from here."""
+        server = (self.info.get("server") or (self.config or {}).get("server_url") or "").rstrip("/")
+        if not server.startswith(("https://", "http://")):
+            messagebox.showinfo("Not connected yet", "The app isn't connected to the price server yet.",
+                                parent=self.root)
+            return
+        url = server + "/market"
+        realm = (self.info.get("upload") or {}).get("realm")
+        if realm:
+            url += "?ruleset=" + urllib.parse.quote(realm)
+        webbrowser.open(url)
 
     def open_addon_folder(self) -> None:
         wow = (self.config or {}).get("wow_dir")
