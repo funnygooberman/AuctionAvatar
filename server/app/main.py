@@ -207,7 +207,7 @@ def build_config(request: Request) -> dict:
         "wow_dir": "",
         "server_url": PUBLIC_URL or str(request.base_url).rstrip("/"),
         "api_key": PUBLIC_UPLOAD_KEY,
-        "download_interval_seconds": 300,
+        "download_interval_seconds": 60,
         "check_interval_seconds": 3,
         "auto_update": True,
     }

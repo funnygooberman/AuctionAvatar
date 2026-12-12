@@ -39,6 +39,7 @@ ADDON_NAME = "AuctionAvatar"
 APP_VERSION = "dev"  # replaced with the release tag by the build
 UPLOAD_RETRY_DELAY = 600  # seconds to wait after a failed or rate-limited upload
 UPDATE_CHECK_INTERVAL = 6 * 3600
+PING_INTERVAL = 300  # usage check-ins stay every 5 minutes, however often prices are checked
 FROZEN = getattr(sys, "frozen", False)  # running as the built app (not from source)
 # Which download this app updates from. The Intel Mac build reports x86_64 even under Rosetta.
 PLATFORM = {"win32": "windows", "darwin": "mac-intel" if platform.machine() == "x86_64" else "mac"}.get(sys.platform)
@@ -450,7 +451,9 @@ class Companion:
         self.wow_dir = config["wow_dir"]
         self.server = config["server_url"].rstrip("/")
         self.api_key = config.get("api_key", "").strip()
-        self.download_interval = int(config.get("download_interval_seconds", 300))
+        self.download_interval = int(config.get("download_interval_seconds", 60))
+        if self.download_interval == 300:
+            self.download_interval = 60  # 300 was the old default; a value someone chose stays
         self.check_interval = min(int(config.get("check_interval_seconds", 3)), 3)  # pick up scans quickly
         self.auto_update = config.get("auto_update", True) is not False
         self.next_update_check = time.time() + UPDATE_CHECK_INTERVAL
@@ -458,6 +461,7 @@ class Companion:
         self.mtimes: dict[str, float] = {}
         self.upload_retry_at = 0.0
         self.next_download = 0.0
+        self.next_ping = 0.0
         self.state = {"uploaded": {}, "version": 0}
         if os.path.exists(STATE_PATH):
             with open(STATE_PATH, "r", encoding="utf-8") as f:
@@ -491,6 +495,9 @@ class Companion:
 
     def ping(self) -> None:
         """Usage report for the dashboard. Failures are ignored; it never blocks prices."""
+        if time.time() < self.next_ping:
+            return
+        self.next_ping = time.time() + PING_INTERVAL
         try:
             http_json(f"{self.server}/api/ping", {
                 "install_id": self.install_id,
