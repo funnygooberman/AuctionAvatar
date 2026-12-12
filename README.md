@@ -98,6 +98,21 @@ names and quality come from players' scans (apps from v1.0.3 on send them), so i
 scans show only their ID until someone scans again. After reading a scan, the addon asks the game
 to load any item names it doesn't have yet and waits up to 10 seconds for them before saving.
 
+The **Market** page (`/market`) shows, per ruleset and category: vendor flips, deals, rising and
+falling prices, items selling out or flooding the market, and the biggest markets. Clicking an
+item on either page opens its daily price history. The server keeps one snapshot per item per day
+for `HISTORY_DAYS` (default 90), so price changes appear after a day of scans.
+
+**Item icons, categories and vendor prices** are looked up in the background, about one item a
+second, and kept (icons in `data/icons`). They come from Blizzard's game data API:
+1. Log in at [develop.battle.net](https://develop.battle.net), open **API Access**, and create a
+   client. Any name works; the redirect URL isn't used, so `https://localhost` is fine.
+2. Put its ID and secret in `.env` as `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET`, then run
+   `docker compose up -d`.
+3. `docker compose logs api | grep "Item info"` shows the progress: one line per 50 items.
+
+Without the keys the server tries Wowhead instead, which blocks most servers in data centers.
+
 ### Publishing a new version for download
 
 The download files are built by GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)),

@@ -13,6 +13,10 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       # Optional; if empty, the server works out its own address from each request.
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Item icons, categories and vendor prices for the market page come from Blizzard's API.
+      BLIZZARD_CLIENT_ID: ${BLIZZARD_CLIENT_ID:-}
+      BLIZZARD_CLIENT_SECRET: ${BLIZZARD_CLIENT_SECRET:-}
+      BLIZZARD_REGION: ${BLIZZARD_REGION:-us}
     volumes:
       - ./data:/data
       # Files offered on the website. Fill with ./fetch-downloads.sh

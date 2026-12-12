@@ -8,7 +8,7 @@ GET  /prices             price search page
 GET  /api/market         one ruleset's market: price and supply changes, deals, vendor flips (?ruleset=&cat=)
 GET  /api/item           one item's info, price and daily history (?ruleset=&id=)
 GET  /market             market page
-GET  /icons/{name}.jpg   item icons (looked up on Wowhead in the background and kept)
+GET  /icons/{name}.jpg   item icons (looked up in the background and kept; see BLIZZARD_CLIENT_ID)
 GET  /api/downloads      files available in DOWNLOADS_DIR
 GET  /download/{platform}  windows|mac: complete bundle with config.json added
 GET  /config.json        companion config for this server
@@ -60,10 +60,20 @@ NEW_INSTALLS_PER_IP_PER_DAY = int(os.environ.get("NEW_INSTALLS_PER_IP_PER_DAY", 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 # Daily price snapshots for the market page's charts and price changes are kept this long.
 HISTORY_DAYS = int(os.environ.get("HISTORY_DAYS", "90"))
-# Item icons, categories and vendor prices are looked up on Wowhead, one item at a time, and
-# kept. Set ITEM_INFO_URL empty to turn the lookups off.
+# Item icons, categories and vendor prices are looked up one item at a time and kept: from
+# Blizzard's game data API when BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET are set (free, from
+# https://develop.battle.net), otherwise from Wowhead. Wowhead blocks most servers in data centers.
+BLIZZARD_CLIENT_ID = os.environ.get("BLIZZARD_CLIENT_ID", "").strip()
+BLIZZARD_CLIENT_SECRET = os.environ.get("BLIZZARD_CLIENT_SECRET", "").strip()
+BLIZZARD_REGION = (os.environ.get("BLIZZARD_REGION", "").strip() or "us").lower()
+BLIZZARD_NAMESPACE = os.environ.get("BLIZZARD_NAMESPACE", "").strip() or f"static-forever-{BLIZZARD_REGION}"
+USE_BLIZZARD = bool(BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET)
+ITEM_INFO_SOURCE = "Blizzard" if USE_BLIZZARD else "Wowhead"
+# Wowhead only. Set it empty (with no Blizzard keys) to turn the lookups off.
 ITEM_INFO_URL = os.environ.get("ITEM_INFO_URL", "https://www.wowhead.com/classic/item={id}&xml")
-ICON_URL = os.environ.get("ICON_URL", "https://wow.zamimg.com/images/wow/icons/large/{icon}.jpg")
+ICON_URL = os.environ.get("ICON_URL") or (
+    f"https://render.worldofwarcraft.com/{BLIZZARD_REGION}/icons/56/{{icon}}.jpg" if USE_BLIZZARD
+    else "https://wow.zamimg.com/images/wow/icons/large/{icon}.jpg")
 ICON_DIR = os.environ.get("ICON_DIR") or os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "icons")
 ITEM_INFO_DELAY = float(os.environ.get("ITEM_INFO_DELAY", "1.0"))  # seconds between lookups
 
@@ -208,6 +218,11 @@ def init_db() -> None:
         # Give those items one fresh try.
         if conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('item_info_retry_1', '1')").rowcount:
             conn.execute("UPDATE items SET info_at = NULL WHERE info_ok = 0")
+        # Items the old source didn't know get a try with a new one.
+        old_source = conn.execute("SELECT value FROM meta WHERE key = 'item_info_source'").fetchone()
+        if old_source and old_source[0] != ITEM_INFO_SOURCE:
+            conn.execute("UPDATE items SET info_at = NULL WHERE info_ok = 0")
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('item_info_source', ?)", (ITEM_INFO_SOURCE,))
 
 
 init_db()
@@ -716,18 +731,107 @@ class _Backoff(Exception):
     pass
 
 
-def _http_get(url: str, limit: int) -> bytes:
+class _NotFound(Exception):
+    pass
+
+
+def _http_get(url: str, limit: int, headers: dict | None = None, data: bytes | None = None) -> bytes:
     import urllib.error
     import urllib.request
     agent = "AuctionAvatar/1.0" + (f" (+{PUBLIC_URL})" if PUBLIC_URL else "")
-    req = urllib.request.Request(url, headers={"User-Agent": agent})
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": agent, **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=20) as res:
+            if res.status != 200:
+                # e.g. 202 with an empty body: a firewall's bot check instead of the data
+                raise ValueError(f"HTTP {res.status} instead of the data (probably a bot check)")
             return res.read(limit)
     except urllib.error.HTTPError as e:
         if e.code == 429 or e.code >= 500:
             raise _Backoff(f"HTTP {e.code}") from e
+        if e.code == 404:
+            raise _NotFound() from e
         raise
+
+
+_blizzard_token = {"value": "", "expires": 0.0}
+BLIZZARD_QUALITY = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4, "LEGENDARY": 5,
+                    "ARTIFACT": 6, "HEIRLOOM": 7}
+
+
+def blizzard_token(renew: bool = False) -> str:
+    import base64
+    if renew or not _blizzard_token["value"] or time.time() > _blizzard_token["expires"] - 300:
+        basic = base64.b64encode(f"{BLIZZARD_CLIENT_ID}:{BLIZZARD_CLIENT_SECRET}".encode()).decode()
+        res = json.loads(_http_get("https://oauth.battle.net/token", 100_000, data=b"grant_type=client_credentials",
+                                   headers={"Authorization": f"Basic {basic}",
+                                            "Content-Type": "application/x-www-form-urlencoded"}))
+        _blizzard_token.update(value=res["access_token"], expires=time.time() + int(res.get("expires_in", 3600)))
+    return _blizzard_token["value"]
+
+
+def blizzard_get(path: str) -> dict:
+    import urllib.error
+    url = f"https://{BLIZZARD_REGION}.api.blizzard.com{path}?namespace={BLIZZARD_NAMESPACE}&locale=en_US"
+    try:
+        return json.loads(_http_get(url, 2_000_000, headers={"Authorization": f"Bearer {blizzard_token()}"}))
+    except urllib.error.HTTPError as e:
+        if e.code != 401:
+            raise
+    return json.loads(_http_get(url, 2_000_000, headers={"Authorization": f"Bearer {blizzard_token(renew=True)}"}))
+
+
+def lookup_blizzard(item_id: int) -> dict | None:
+    """One item from Blizzard's game data API. None if Blizzard doesn't know it."""
+    try:
+        item = blizzard_get(f"/data/wow/item/{item_id}")
+    except _NotFound:
+        return None
+
+    def text(value) -> str | None:
+        s = clean_text(value.strip(), 60) if isinstance(value, str) else ""
+        return s if s and "|" not in s else None
+
+    def number(value) -> int | None:
+        return value if isinstance(value, int) and value >= 0 else None
+
+    icon = icon_src = None
+    media = item.get("media") if isinstance(item.get("media"), dict) else {}
+    try:
+        assets = blizzard_get(f"/data/wow/media/item/{number(media.get('id')) or item_id}").get("assets") or []
+    except _NotFound:
+        assets = []
+    for asset in assets:
+        url = asset.get("value") if isinstance(asset, dict) and asset.get("key") == "icon" else None
+        if isinstance(url, str) and url.startswith("https://render.worldofwarcraft.com/") and url.endswith(".jpg"):
+            name = url.rsplit("/", 1)[1][:-4].lower()
+            if ICON_RE.match(name):
+                icon, icon_src = name, url
+    cls = item.get("item_class") if isinstance(item.get("item_class"), dict) else {}
+    sub = item.get("item_subclass") if isinstance(item.get("item_subclass"), dict) else {}
+    quality = item.get("quality") if isinstance(item.get("quality"), dict) else {}
+    return {
+        "name": text(item.get("name")),
+        "quality": BLIZZARD_QUALITY.get(quality.get("type")),
+        "class_id": number(cls.get("id")),
+        "class_name": text(cls.get("name")),
+        "subclass_name": text(sub.get("name")),
+        "icon": icon,
+        "icon_src": icon_src,
+        "item_level": number(item.get("level")),
+        "vendor_price": min(number(item.get("sell_price")) or 0, MAX_PRICE) or None,
+    }
+
+
+def lookup_item(item_id: int) -> dict | None:
+    """Item info from the configured source. None if it doesn't know the item; raises on errors."""
+    if USE_BLIZZARD:
+        return lookup_blizzard(item_id)
+    try:
+        xml = _http_get(ITEM_INFO_URL.format(id=item_id), 2_000_000).decode("utf-8", "replace")
+    except _NotFound:
+        return None
+    return parse_item_info(xml)
 
 
 def parse_item_info(xml: str) -> dict | None:
@@ -772,13 +876,13 @@ def parse_item_info(xml: str) -> dict | None:
     }
 
 
-def download_icon(icon: str) -> bool:
+def download_icon(icon: str, url: str | None = None) -> bool:
     """Keeps a copy of an icon in ICON_DIR, so visitors never load it from elsewhere."""
     path = os.path.join(ICON_DIR, icon + ".jpg")
     if os.path.isfile(path):
         return True
     try:
-        data = _http_get(ICON_URL.format(icon=icon), 200_000)
+        data = _http_get(url or ICON_URL.format(icon=icon), 200_000)
     except Exception:
         return False
     if not data.startswith(b"\xff\xd8"):  # not a JPEG
@@ -792,7 +896,7 @@ def download_icon(icon: str) -> bool:
 
 
 def fetch_item_info(limit: int = 50) -> int:
-    """Looks up items that have prices but no item info yet. Items Wowhead doesn't know are
+    """Looks up items that have prices but no item info yet. Items the source doesn't know are
     tried again after a week. Returns how many were looked up."""
     global _info_version
     now = int(time.time())
@@ -807,8 +911,7 @@ def fetch_item_info(limit: int = 50) -> int:
         if n:
             time.sleep(ITEM_INFO_DELAY)
         try:
-            xml = _http_get(ITEM_INFO_URL.format(id=item_id), 2_000_000).decode("utf-8", "replace")
-            info = parse_item_info(xml)
+            info = lookup_item(item_id)
         except _Backoff:
             raise
         except Exception as e:
@@ -820,7 +923,7 @@ def fetch_item_info(limit: int = 50) -> int:
         else:
             unknown += 1
         if info and info["icon"]:
-            download_icon(info["icon"])
+            download_icon(info["icon"], info.get("icon_src"))
         now = int(time.time())
         with _write_lock, closing(connect()) as conn, conn:
             if not info:
@@ -828,7 +931,7 @@ def fetch_item_info(limit: int = 50) -> int:
                              "VALUES (?, '', 1, ?, ?, 0) ON CONFLICT (item_id) DO UPDATE SET "
                              "info_at = excluded.info_at, info_ok = 0", (item_id, now, now))
                 continue
-            # Names from players' scans win (they're in the players' language); Wowhead's
+            # Names from players' scans win (they're in the players' language); the source's
             # fill in items nobody's scan has named.
             conn.execute(
                 "INSERT INTO items (item_id, name, quality, updated_at) VALUES (?, ?, ?, ?) "
@@ -841,7 +944,7 @@ def fetch_item_info(limit: int = 50) -> int:
                  info["item_level"], info["vendor_price"], now, item_id))
     if todo:
         _info_version += 1
-        print(f"Item info: {found} found, {unknown} not on Wowhead, {failed} failed"
+        print(f"Item info ({ITEM_INFO_SOURCE}): {found} found, {unknown} unknown, {failed} failed"
               + (f" (last error: {last_error})" if failed else ""), flush=True)
     if todo and failed == len(todo):
         raise _Backoff(f"every lookup failed; last error: {last_error}")
@@ -863,7 +966,7 @@ def _item_info_loop() -> None:
         time.sleep(wait)
 
 
-if ITEM_INFO_URL:
+if USE_BLIZZARD or ITEM_INFO_URL:
     threading.Thread(target=_item_info_loop, daemon=True, name="item-info").start()
 
 
