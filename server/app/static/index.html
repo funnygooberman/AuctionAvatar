@@ -3,282 +3,492 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AuctionPriceSync</title>
+<meta name="color-scheme" content="light dark">
+<title>Auction Avatar</title>
 <style>
   :root {
-    --bg: #14110d;
-    --panel: #1e1a14;
-    --panel-2: #26211a;
-    --line: #3a3226;
-    --text: #e9e2d4;
-    --muted: #a39a89;
-    --gold: #e6b84c;
-    --gold-dim: #b38a2e;
-    --ok: #7fbf6a;
-    --warn: #d99a3d;
-    --stale: #8a8070;
+    --bg: #ffffff;
+    --surface: #f6f6f7;
+    --border: #e4e4e7;
+    --text: #18181b;
+    --muted: #71717a;
+    --accent: #4f46e5;
+    --accent-hover: #4338ca;
+    --accent-text: #ffffff;
+    --code-bg: #f4f4f5;
+    --ok: #16a34a;
+    --warn: #d97706;
+    --old: #a1a1aa;
+    --horde: #dc2626;
+    --alliance: #2563eb;
+    --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06);
   }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #09090b;
+      --surface: #131316;
+      --border: #27272a;
+      --text: #fafafa;
+      --muted: #a1a1aa;
+      --accent: #818cf8;
+      --accent-hover: #a5b4fc;
+      --accent-text: #0b0b0f;
+      --code-bg: #1c1c20;
+      --old: #52525b;
+      --horde: #f87171;
+      --alliance: #60a5fa;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px rgba(0,0,0,.4);
+    }
+  }
+
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { scroll-behavior: smooth; }
   body {
     margin: 0;
-    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     background: var(--bg);
     color: var(--text);
+    -webkit-font-smoothing: antialiased;
   }
-  a { color: var(--gold); }
-  .wrap { max-width: 980px; margin: 0 auto; padding: 0 20px; }
-
-  header { border-bottom: 1px solid var(--line); background: linear-gradient(180deg, #1d1810, var(--bg)); }
-  header .wrap { padding-top: 56px; padding-bottom: 44px; }
-  h1 { margin: 0 0 8px; font-size: 2.3rem; letter-spacing: -0.01em; }
-  h1 span { color: var(--gold); }
-  .tagline { margin: 0; color: var(--muted); font-size: 1.1rem; max-width: 620px; }
-  .tooltip-demo {
-    display: inline-block; margin-top: 28px; padding: 10px 14px; min-width: 280px;
-    background: #0b0c1a; border: 1px solid #5a5f86; border-radius: 4px; font-size: 0.9rem; line-height: 1.45;
-    font-family: "Friz Quadrata", Georgia, serif;
-  }
-  .tooltip-demo .name { color: #1eff00; font-weight: 600; }
-  .tooltip-demo .row { display: flex; justify-content: space-between; gap: 24px; }
-  .tooltip-demo .label { color: #ffd100; }
-  .tooltip-demo .grey { color: #999; }
-  .coin { font-weight: 600; }
-  .g { color: #ffd700; } .s { color: #c7c7cf; } .c { color: #c8834a; }
-
-  section { padding: 44px 0; border-bottom: 1px solid var(--line); }
-  h2 { margin: 0 0 6px; font-size: 1.45rem; }
-  .sub { margin: 0 0 24px; color: var(--muted); }
-
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
-  .card {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px;
-    display: flex; flex-direction: column; gap: 10px;
-  }
-  .card h3 { margin: 0; font-size: 1.1rem; }
-  .card p { margin: 0; color: var(--muted); font-size: 0.95rem; flex: 1; }
-  .meta { font-size: 0.82rem; color: var(--stale); }
-  .btn {
-    display: inline-block; text-align: center; text-decoration: none; font-weight: 600;
-    padding: 10px 16px; border-radius: 7px; background: var(--gold); color: #1a1408;
-    border: 1px solid var(--gold);
-  }
-  .btn:hover { background: #f2c85f; }
-  .btn.secondary { background: transparent; color: var(--gold); }
-  .btn.secondary:hover { background: var(--panel-2); }
-  .btn[aria-disabled="true"] { background: var(--panel-2); color: var(--stale); border-color: var(--line); pointer-events: none; }
-  .config-row {
-    margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
-    background: var(--panel); border: 1px dashed var(--line); border-radius: 10px; padding: 16px 20px;
-  }
-  .config-row p { margin: 0; flex: 1; min-width: 240px; color: var(--muted); font-size: 0.95rem; }
-
-  .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
-  .tab {
-    font: inherit; cursor: pointer; padding: 8px 16px; border-radius: 7px;
-    background: transparent; color: var(--muted); border: 1px solid var(--line);
-  }
-  .tab[aria-selected="true"] { background: var(--panel-2); color: var(--text); border-color: var(--gold-dim); }
-  .steps { margin: 0; padding-left: 22px; }
-  .steps li { margin-bottom: 12px; }
-  .steps li::marker { color: var(--gold); font-weight: 700; }
+  a { color: inherit; }
+  .container { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
   code {
-    font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; font-size: 0.88em;
-    background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px;
+    font: 0.86em/1.5 ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    background: var(--code-bg); border-radius: 5px; padding: 2px 6px; word-break: break-word;
   }
+
+  /* Nav */
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    background: color-mix(in srgb, var(--bg) 80%, transparent);
+    backdrop-filter: saturate(180%) blur(12px);
+    -webkit-backdrop-filter: saturate(180%) blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  nav .container { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; text-decoration: none; }
+  .logo {
+    width: 26px; height: 26px; border-radius: 7px; background: var(--accent);
+    display: grid; place-items: center; color: var(--accent-text);
+  }
+  .nav-links { display: flex; gap: 24px; font-size: 14px; }
+  .nav-links a { color: var(--muted); text-decoration: none; }
+  .nav-links a:hover { color: var(--text); }
+
+  /* Hero */
+  .hero { padding: 88px 0 72px; }
+  .hero .container { display: grid; grid-template-columns: 1.15fr 1fr; gap: 56px; align-items: center; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted);
+    border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px 4px 10px; margin-bottom: 20px;
+  }
+  .pill .live { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+  h1 { font-size: clamp(36px, 5vw, 54px); line-height: 1.05; letter-spacing: -0.035em; margin: 0 0 18px; font-weight: 700; }
+  .lead { font-size: 18px; color: var(--muted); margin: 0 0 32px; max-width: 480px; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    height: 42px; padding: 0 18px; border-radius: 9px; font-weight: 550; font-size: 14px;
+    text-decoration: none; border: 1px solid transparent; cursor: pointer; white-space: nowrap;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  .btn-primary { background: var(--accent); color: var(--accent-text); }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-ghost { border-color: var(--border); color: var(--text); background: var(--bg); }
+  .btn-ghost:hover { background: var(--surface); }
+  .btn-sm { height: 34px; padding: 0 14px; font-size: 13px; }
+  .btn[aria-disabled="true"] { opacity: .45; pointer-events: none; }
+
+  /* In-game tooltip preview */
+  .preview {
+    position: relative; border-radius: 16px; padding: 48px 32px;
+    background:
+      radial-gradient(120% 80% at 80% 0%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%),
+      var(--surface);
+    border: 1px solid var(--border);
+    display: grid; place-items: center;
+  }
+  .wow-tip {
+    width: 100%; max-width: 300px; padding: 10px 12px;
+    background: rgba(8, 10, 24, .96); border: 1px solid #4b5170; border-radius: 5px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.35);
+    font: 13.5px/1.45 Georgia, "Times New Roman", serif; color: #fff;
+  }
+  .wow-tip .name { color: #1eff00; font-size: 15px; }
+  .wow-tip .dim { color: #b0b0b0; }
+  .wow-tip .row { display: flex; justify-content: space-between; gap: 16px; }
+  .wow-tip .yellow { color: #ffd100; }
+  .wow-tip .added { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(255,255,255,.12); }
+  .gold { color: #ffd700; } .silver { color: #c7c7cf; } .copper { color: #d08a52; }
+  .preview-caption { position: absolute; bottom: 14px; font-size: 12px; color: var(--muted); }
+
+  /* Sections */
+  section { padding: 72px 0; border-top: 1px solid var(--border); }
+  .section-head { margin-bottom: 32px; }
+  h2 { font-size: 28px; letter-spacing: -0.025em; margin: 0 0 8px; font-weight: 680; }
+  .section-head p { margin: 0; color: var(--muted); }
+
+  /* Downloads */
+  .list { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--bg); }
+  .item { display: flex; align-items: center; gap: 16px; padding: 18px 20px; }
+  .item + .item { border-top: 1px solid var(--border); }
+  .icon {
+    flex: none; width: 40px; height: 40px; border-radius: 10px; background: var(--surface);
+    border: 1px solid var(--border); display: grid; place-items: center; color: var(--muted);
+  }
+  .item-body { flex: 1; min-width: 0; }
+  .item-title { font-weight: 600; }
+  .item-desc { color: var(--muted); font-size: 14px; }
+  .item-meta { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; margin-right: 8px; }
+  .item.suggested .item-title::after {
+    content: "Your system"; margin-left: 8px; font-size: 11px; font-weight: 600; vertical-align: 2px;
+    color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    border-radius: 999px; padding: 1px 7px;
+  }
+
+  /* Setup */
+  .seg {
+    display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px;
+    background: var(--surface); border: 1px solid var(--border); margin-bottom: 28px;
+  }
+  .seg button {
+    font: inherit; font-size: 14px; font-weight: 550; border: 0; cursor: pointer;
+    padding: 6px 16px; border-radius: 7px; background: transparent; color: var(--muted);
+  }
+  .seg button[aria-selected="true"] { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .steps { list-style: none; margin: 0; padding: 0; counter-reset: step; display: grid; gap: 4px; }
+  .steps li {
+    counter-increment: step; position: relative; padding: 0 0 22px 48px;
+  }
+  .steps li::before {
+    content: counter(step); position: absolute; left: 0; top: -1px;
+    width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 13px; font-weight: 650; background: var(--surface); border: 1px solid var(--border);
+  }
+  .steps li:not(:last-child)::after {
+    content: ""; position: absolute; left: 14px; top: 32px; bottom: 4px; width: 1px; background: var(--border);
+  }
+  .steps .hint { display: block; color: var(--muted); font-size: 14px; margin-top: 4px; }
   pre {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
-    padding: 12px 14px; overflow-x: auto; margin: 8px 0 0;
+    margin: 10px 0 0; padding: 14px 16px; border-radius: 10px; overflow-x: auto;
+    background: var(--code-bg); border: 1px solid var(--border);
   }
-  pre code { background: none; border: 0; padding: 0; }
-  .note {
-    margin-top: 6px; padding: 10px 14px; border-left: 3px solid var(--warn);
-    background: var(--panel); border-radius: 0 6px 6px 0; color: var(--muted); font-size: 0.93rem;
+  pre code { background: none; padding: 0; }
+  .aside {
+    margin-top: 12px; padding: 16px 18px; border-radius: 12px; font-size: 14px; color: var(--muted);
+    background: var(--surface); border: 1px solid var(--border);
   }
+  .aside strong { color: var(--text); font-weight: 600; }
 
-  table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
-  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-  th { color: var(--muted); font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
-  td.num { font-variant-numeric: tabular-nums; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
-  .empty { color: var(--muted); padding: 18px 12px; }
+  /* Realms */
+  .table-tools { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 14px; }
+  .search {
+    height: 38px; width: 260px; max-width: 100%; padding: 0 12px; border-radius: 9px; font: inherit; font-size: 14px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  }
+  .search:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+  .count { color: var(--muted); font-size: 14px; }
+  .table-wrap { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 12px 18px; }
+  th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface); border-bottom: 1px solid var(--border); }
+  tbody tr + tr td { border-top: 1px solid var(--border); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .faction { display: inline-flex; align-items: center; gap: 6px; }
+  .faction::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--old); }
+  .faction.horde::before { background: var(--horde); }
+  .faction.alliance::before { background: var(--alliance); }
+  .fresh { display: inline-flex; align-items: center; gap: 8px; }
+  .fresh i { width: 7px; height: 7px; border-radius: 50%; background: var(--old); }
+  .empty { padding: 36px 18px; text-align: center; color: var(--muted); }
 
-  footer { padding: 28px 0 40px; color: var(--stale); font-size: 0.88rem; }
+  footer { border-top: 1px solid var(--border); padding: 28px 0 48px; color: var(--muted); font-size: 13px; }
+  footer .container { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+  @media (max-width: 820px) {
+    .hero { padding: 56px 0 48px; }
+    .hero .container { grid-template-columns: 1fr; gap: 40px; }
+    .nav-links { display: none; }
+    .item { padding: 16px; }
+    .icon, .item-meta { display: none; }
+    section { padding: 56px 0; }
+    th, td { padding: 10px 12px; }
+    .hide-sm { display: none; }
+  }
 </style>
 </head>
 <body>
 
-<header>
-  <div class="wrap">
-    <h1>Auction<span>PriceSync</span></h1>
-    <p class="tagline">See the lowest Auction House price on every item you hover over, kept up to date by shared scans from players on your realm.</p>
-    <div class="tooltip-demo" aria-label="Example tooltip">
-      <div class="name">Mageweave Cloth</div>
-      <div class="grey">Max Stack: 20</div>
-      <div class="row"><span class="label">AH lowest buyout:</span><span class="coin"><span class="g">1g</span> <span class="s">12s</span> <span class="c">40c</span></span></div>
-      <div class="grey">340 listed, seen 2h ago</div>
+<nav>
+  <div class="container">
+    <a class="brand" href="#">
+      <span class="logo" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+      </span>
+      Auction Avatar
+    </a>
+    <div class="nav-links">
+      <a href="#download">Download</a>
+      <a href="#setup">Setup</a>
+      <a href="#realms">Realms</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="container">
+    <div>
+      <div class="pill"><span class="live"></span><span id="hero-pill">Free WoW addon</span></div>
+      <h1>AH prices on every item tooltip.</h1>
+      <p class="lead">Hover over any item to see its lowest buyout on your realm. Prices come from full AH scans uploaded by players.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="#download">Download</a>
+        <a class="btn btn-ghost" href="#setup">Setup guide</a>
+      </div>
+    </div>
+
+    <div class="preview">
+      <div class="wow-tip" aria-label="Example item tooltip">
+        <div class="name">Mageweave Cloth</div>
+        <div class="dim">Max Stack: 20</div>
+        <div class="added">
+          <div class="row"><span class="yellow">AH lowest buyout:</span><span><span class="gold">1g</span> <span class="silver">12s</span> <span class="copper">40c</span></span></div>
+          <div class="dim">340 listed, seen 2h ago</div>
+        </div>
+      </div>
+      <span class="preview-caption">How it looks in game</span>
     </div>
   </div>
 </header>
 
-<main>
-  <section id="download">
-    <div class="wrap">
+<section id="download">
+  <div class="container">
+    <div class="section-head">
       <h2>Download</h2>
-      <p class="sub" id="version-line">You need the addon and the companion app. The companion is what keeps prices up to date.</p>
+      <p>You need the addon, the companion app for your system, and your config file.</p>
+    </div>
 
-      <div class="cards">
-        <div class="card">
-          <h3>WoW Addon</h3>
-          <p>Unzip into your game's <code>Interface/AddOns</code> folder. Works on Windows and Mac.</p>
-          <a class="btn" data-file="AuctionPriceSync-addon.zip" aria-disabled="true" href="#">Download addon</a>
-          <span class="meta" data-meta="AuctionPriceSync-addon.zip">Not available yet</span>
+    <div class="list">
+      <div class="item" data-row="addon">
+        <div class="icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>
         </div>
-        <div class="card">
-          <h3>Companion for Windows</h3>
-          <p>Downloads new prices in the background while you play. Windows 10 or 11.</p>
-          <a class="btn" data-file="AuctionPriceSync-Companion-Windows.zip" aria-disabled="true" href="#">Download for Windows</a>
-          <span class="meta" data-meta="AuctionPriceSync-Companion-Windows.zip">Not available yet</span>
+        <div class="item-body">
+          <div class="item-title">Addon</div>
+          <div class="item-desc">Goes in your WoW AddOns folder. Same file for Windows and Mac.</div>
         </div>
-        <div class="card">
-          <h3>Companion for Mac</h3>
-          <p>For Apple Silicon Macs (M1 and newer).</p>
-          <a class="btn" data-file="AuctionPriceSync-Companion-macOS-arm64.zip" aria-disabled="true" href="#">Download for Mac</a>
-          <span class="meta" data-meta="AuctionPriceSync-Companion-macOS-arm64.zip">Not available yet</span>
-        </div>
+        <span class="item-meta" data-meta="AuctionAvatar-addon.zip"></span>
+        <a class="btn btn-ghost btn-sm" data-file="AuctionAvatar-addon.zip" aria-disabled="true" href="#">Download</a>
       </div>
 
-      <div class="config-row">
-        <p><strong style="color: var(--text)">Then get your settings file.</strong> It's already set up for this server. Put it in the same folder as the companion app.</p>
-        <a class="btn secondary" href="/config.json" download>Download config.json</a>
+      <div class="item" data-row="win">
+        <div class="icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.2L21 21v-8.5h-9.5v7.2zm0-15.4v7.2H21V3l-9.5 1.3z"/></svg>
+        </div>
+        <div class="item-body">
+          <div class="item-title">Companion app for Windows</div>
+          <div class="item-desc">Windows 10 or 11.</div>
+        </div>
+        <span class="item-meta" data-meta="AuctionAvatar-Companion-Windows.zip"></span>
+        <a class="btn btn-ghost btn-sm" data-file="AuctionAvatar-Companion-Windows.zip" aria-disabled="true" href="#">Download</a>
+      </div>
+
+      <div class="item" data-row="mac">
+        <div class="icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg>
+        </div>
+        <div class="item-body">
+          <div class="item-title">Companion app for Mac</div>
+          <div class="item-desc">Apple Silicon (M1 or newer).</div>
+        </div>
+        <span class="item-meta" data-meta="AuctionAvatar-Companion-macOS-arm64.zip"></span>
+        <a class="btn btn-ghost btn-sm" data-file="AuctionAvatar-Companion-macOS-arm64.zip" aria-disabled="true" href="#">Download</a>
+      </div>
+
+      <div class="item">
+        <div class="icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6"/><path d="M9 14l-1.5 1.5L9 17M15 14l1.5 1.5L15 17"/></svg>
+        </div>
+        <div class="item-body">
+          <div class="item-title">config.json</div>
+          <div class="item-desc">Tells the companion app where to get prices. Put it in the same folder as the app.</div>
+        </div>
+        <a class="btn btn-ghost btn-sm" href="/config.json" download>Download</a>
       </div>
     </div>
-  </section>
+  </div>
+</section>
 
-  <section id="setup">
-    <div class="wrap">
+<section id="setup">
+  <div class="container">
+    <div class="section-head">
       <h2>Setup</h2>
-      <p class="sub">Takes about two minutes.</p>
-
-      <div class="tabs" role="tablist">
-        <button class="tab" role="tab" aria-selected="true" data-tab="win">Windows</button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="mac">Mac</button>
-      </div>
-
-      <div data-panel="win">
-        <ol class="steps">
-          <li>Unzip the addon into your game's AddOns folder, for example<br>
-            <code>C:\Program Files (x86)\World of Warcraft\_classic_era_\Interface\AddOns</code><br>
-            You should end up with an <code>AddOns\AuctionPriceSync</code> folder.</li>
-          <li>Unzip the companion anywhere, for example a folder on your Desktop. Put <code>config.json</code> next to <code>aps_companion.exe</code>.</li>
-          <li>Double-click <code>aps_companion.exe</code> and leave its window open while you play. It finds your WoW folder automatically.
-            <div class="note">If Windows SmartScreen warns you, click <strong>More info → Run anyway</strong>. The app isn't code-signed.</div></li>
-          <li>Log in to WoW and hover over any item. Type <code>/aps status</code> to check that prices loaded.</li>
-        </ol>
-      </div>
-
-      <div data-panel="mac" hidden>
-        <ol class="steps">
-          <li>Unzip the addon into your game's AddOns folder, for example<br>
-            <code>/Applications/World of Warcraft/_classic_era_/Interface/AddOns</code></li>
-          <li>Unzip the companion, for example into <code>~/AuctionPriceSync</code>. Put <code>config.json</code> next to <code>aps_companion</code>.</li>
-          <li>The app isn't signed by Apple, so macOS blocks it the first time. In Terminal, clear the block and start it:
-            <pre><code>cd ~/AuctionPriceSync
-xattr -dr com.apple.quarantine .
-./aps_companion</code></pre>
-            Leave the Terminal window open while you play.</li>
-          <li>Log in to WoW and hover over any item. Type <code>/aps status</code> to check that prices loaded.</li>
-        </ol>
-      </div>
-
-      <div class="note" style="margin-top: 20px; border-left-color: var(--gold-dim);">
-        <strong>Why a companion app?</strong> WoW addons can't use the internet. The companion downloads prices
-        and saves them where the addon can read them. New prices load when you log in or type <code>/reload</code>.
-      </div>
     </div>
-  </section>
 
-  <section id="realms">
-    <div class="wrap">
-      <h2>Realms with price data</h2>
-      <p class="sub">Prices come from scans that players upload. Ages show when each realm was last scanned.</p>
+    <div class="seg" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="win">Windows</button>
+      <button role="tab" aria-selected="false" data-tab="mac">Mac</button>
+    </div>
+
+    <ol class="steps" data-panel="win">
+      <li>Unzip the addon into your AddOns folder.
+        <span class="hint"><code>C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns</code></span></li>
+      <li>Unzip the companion app anywhere, and put <code>config.json</code> next to <code>auction_avatar.exe</code>.</li>
+      <li>Run <code>auction_avatar.exe</code> and keep it open while you play.
+        <span class="hint">If Windows SmartScreen stops it, click More info, then Run anyway.</span></li>
+      <li>Log in and hover over an item. Type <code>/aav status</code> to check that prices loaded.</li>
+    </ol>
+
+    <ol class="steps" data-panel="mac" hidden>
+      <li>Unzip the addon into your AddOns folder.
+        <span class="hint"><code>/Applications/World of Warcraft/_forever_/Interface/AddOns</code></span></li>
+      <li>Unzip the companion app, for example to <code>~/AuctionAvatar</code>, and put <code>config.json</code> in the same folder.</li>
+      <li>The app isn't signed by Apple, so macOS blocks it at first. Run this in Terminal once, then keep the window open while you play:
+        <pre><code>cd ~/AuctionAvatar
+xattr -dr com.apple.quarantine .
+./auction_avatar</code></pre></li>
+      <li>Log in and hover over an item. Type <code>/aav status</code> to check that prices loaded.</li>
+    </ol>
+
+    <div class="aside">
+      <strong>Why is there a separate app?</strong> WoW addons can't connect to the internet, so the companion app downloads prices for the addon. New prices show up when you log in or type <code>/reload</code>.
+    </div>
+  </div>
+</section>
+
+<section id="realms">
+  <div class="container">
+    <div class="section-head">
+      <h2>Realms</h2>
+      <p>Realms that have price data, and when each was last scanned.</p>
+    </div>
+
+    <div class="table-tools">
+      <input class="search" id="realm-search" type="search" placeholder="Search realms" aria-label="Search realms">
+      <span class="count" id="realm-count"></span>
+    </div>
+    <div class="table-wrap">
       <table>
-        <thead><tr><th>Realm</th><th>Faction</th><th>Items</th><th>Last scan</th></tr></thead>
+        <thead><tr><th>Realm</th><th>Faction</th><th class="num">Items</th><th>Last scan</th></tr></thead>
         <tbody id="realm-rows"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
       </table>
     </div>
-  </section>
-</main>
+  </div>
+</section>
 
 <footer>
-  <div class="wrap">AuctionPriceSync is a fan project and isn't affiliated with Blizzard Entertainment.</div>
+  <div class="container">
+    <span>Auction Avatar</span>
+    <span>Not affiliated with Blizzard Entertainment.</span>
+  </div>
 </footer>
 
 <script>
-  // Tabs: default to Mac for Mac visitors.
-  const tabs = document.querySelectorAll(".tab");
+  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
+  const isWin = /Win/i.test(navigator.platform || navigator.userAgent);
+
+  // Setup tabs
+  const tabButtons = document.querySelectorAll(".seg button");
   function selectTab(name) {
-    tabs.forEach(t => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
+    tabButtons.forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
     document.querySelectorAll("[data-panel]").forEach(p => { p.hidden = p.dataset.panel !== name; });
   }
-  tabs.forEach(t => t.addEventListener("click", () => selectTab(t.dataset.tab)));
-  if (/Mac/i.test(navigator.platform || navigator.userAgent)) selectTab("mac");
+  tabButtons.forEach(b => b.addEventListener("click", () => selectTab(b.dataset.tab)));
+  if (isMac) selectTab("mac");
+
+  // Highlight the visitor's platform
+  const mine = isMac ? "mac" : isWin ? "win" : null;
+  if (mine) document.querySelector(`[data-row="${mine}"]`).classList.add("suggested");
 
   function formatSize(bytes) {
     return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
   }
   function formatAge(epoch) {
     const s = Math.max(0, Date.now() / 1000 - epoch);
-    if (s < 3600) return Math.floor(s / 60) + "m ago";
-    if (s < 86400) return Math.floor(s / 3600) + "h ago";
-    return Math.floor(s / 86400) + "d ago";
+    if (s < 3600) return Math.max(1, Math.floor(s / 60)) + " min ago";
+    if (s < 86400) return Math.floor(s / 3600) + " h ago";
+    const d = Math.floor(s / 86400);
+    return d + (d === 1 ? " day ago" : " days ago");
   }
 
   fetch("/api/downloads").then(r => r.json()).then(({ version, files }) => {
-    if (version) document.getElementById("version-line").textContent = "Latest version: " + version;
+    if (version) document.getElementById("hero-pill").textContent = "Version " + version.replace(/^v/, "");
     const byName = Object.fromEntries(files.map(f => [f.name, f]));
     document.querySelectorAll("[data-file]").forEach(a => {
       const f = byName[a.dataset.file];
       const meta = document.querySelector(`[data-meta="${a.dataset.file}"]`);
-      if (!f) return;
+      if (!f) { meta.textContent = "Not available yet"; return; }
       a.href = "/downloads/" + encodeURIComponent(f.name);
       a.setAttribute("download", "");
       a.removeAttribute("aria-disabled");
-      meta.textContent = formatSize(f.size) + " · updated " + new Date(f.modified * 1000).toLocaleDateString();
+      meta.textContent = formatSize(f.size);
     });
   }).catch(() => {});
 
-  fetch("/api/realms").then(r => r.json()).then(realms => {
-    const body = document.getElementById("realm-rows");
-    body.textContent = "";
-    if (!realms.length) {
-      body.innerHTML = '<tr><td colspan="4" class="empty">No scans uploaded yet.</td></tr>';
+  // Realms
+  let realms = [];
+  const tbody = document.getElementById("realm-rows");
+  const search = document.getElementById("realm-search");
+
+  function renderRealms() {
+    const q = search.value.trim().toLowerCase();
+    const shown = realms.filter(r => !q || r.realm.toLowerCase().includes(q) || r.faction.toLowerCase().includes(q));
+    document.getElementById("realm-count").textContent = realms.length ? `${realms.length} realm${realms.length === 1 ? "" : "s"}` : "";
+    tbody.textContent = "";
+    if (!shown.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 4; td.className = "empty";
+      td.textContent = realms.length ? "No realms match." : "No scans uploaded yet.";
+      tr.appendChild(td); tbody.appendChild(tr);
       return;
     }
-    for (const r of realms) {
-      const i = r.realm_key.lastIndexOf("-");
-      const realm = i > 0 ? r.realm_key.slice(0, i) : r.realm_key;
-      const faction = i > 0 ? r.realm_key.slice(i + 1) : "";
-      const ageH = (Date.now() / 1000 - r.last_seen) / 3600;
-      const color = ageH < 6 ? "var(--ok)" : ageH < 48 ? "var(--warn)" : "var(--stale)";
-
+    for (const r of shown) {
       const tr = document.createElement("tr");
-      const cells = [realm, faction, r.items.toLocaleString(), formatAge(r.last_seen)];
-      cells.forEach((text, idx) => {
-        const td = document.createElement("td");
-        if (idx === 2) td.className = "num";
-        if (idx === 3) {
-          const dot = document.createElement("span");
-          dot.className = "dot";
-          dot.style.background = color;
-          td.appendChild(dot);
-        }
-        td.appendChild(document.createTextNode(text));
-        tr.appendChild(td);
-      });
-      body.appendChild(tr);
+
+      const name = document.createElement("td");
+      name.textContent = r.realm;
+
+      const faction = document.createElement("td");
+      const fspan = document.createElement("span");
+      fspan.className = "faction " + r.faction.toLowerCase();
+      fspan.textContent = r.faction;
+      faction.appendChild(fspan);
+
+      const items = document.createElement("td");
+      items.className = "num";
+      items.textContent = r.items.toLocaleString();
+
+      const age = document.createElement("td");
+      const hours = (Date.now() / 1000 - r.last_seen) / 3600;
+      const dot = document.createElement("i");
+      dot.style.background = hours < 6 ? "var(--ok)" : hours < 48 ? "var(--warn)" : "var(--old)";
+      const fresh = document.createElement("span");
+      fresh.className = "fresh";
+      fresh.append(dot, formatAge(r.last_seen));
+      age.appendChild(fresh);
+
+      tr.append(name, faction, items, age);
+      tbody.appendChild(tr);
     }
+  }
+  search.addEventListener("input", renderRealms);
+
+  fetch("/api/realms").then(r => r.json()).then(data => {
+    realms = data.map(r => {
+      const i = r.realm_key.lastIndexOf("-");
+      return {
+        realm: i > 0 ? r.realm_key.slice(0, i) : r.realm_key,
+        faction: i > 0 ? r.realm_key.slice(i + 1) : "",
+        items: r.items,
+        last_seen: r.last_seen,
+      };
+    }).sort((a, b) => b.last_seen - a.last_seen);
+    renderRealms();
   }).catch(() => {
-    document.getElementById("realm-rows").innerHTML = '<tr><td colspan="4" class="empty">Couldn\'t load realm data.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" class="empty">Couldn\'t load realms.</td></tr>';
   });
 </script>
 </body>

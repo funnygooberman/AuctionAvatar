@@ -15,7 +15,7 @@ local function AddPriceLines(tooltip, itemID)
   tooltip:AddDoubleLine("AH lowest buyout:", GetCoinTextureString(p[1]),
     GOLD[1], GOLD[2], GOLD[3], WHITE[1], WHITE[2], WHITE[3])
 
-  local settings = AuctionPriceSyncDB and AuctionPriceSyncDB.settings or {}
+  local settings = AuctionAvatarDB and AuctionAvatarDB.settings or {}
   local info = {}
   if settings.showQuantity ~= false then info[#info + 1] = p[2] .. " listed" end
   if settings.showAge ~= false then info[#info + 1] = "seen " .. ns.FormatAge(p[3]) .. " ago" end

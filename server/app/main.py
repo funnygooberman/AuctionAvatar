@@ -1,4 +1,4 @@
-"""AuctionPriceSync price server.
+"""Auction Avatar price server.
 
 POST /api/scans   upload a scan (needs X-Api-Key header matching UPLOAD_API_KEYS)
 GET  /api/prices  download latest prices for all realms (public; ?since=<version> to skip if unchanged)
@@ -31,7 +31,7 @@ PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 ENTRY_RE = re.compile(r"(\d+):(\d+):(\d+):(\d+)")
 
-app = FastAPI(title="AuctionPriceSync")
+app = FastAPI(title="Auction Avatar")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.mount("/downloads", StaticFiles(directory=DOWNLOADS_DIR, check_dir=False), name="downloads")
 

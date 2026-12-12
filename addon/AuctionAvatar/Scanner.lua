@@ -27,7 +27,7 @@ local function FinishScan(results)
     ns.prices[itemID] = { r[1], r[2], now }
   end
 
-  AuctionPriceSyncDB.scans[ns.RealmKey()] = {
+  AuctionAvatarDB.scans[ns.RealmKey()] = {
     realm = GetRealmName(),
     faction = UnitFactionGroup("player"),
     scannedAt = now,
@@ -101,7 +101,18 @@ function ns.StartScan()
     C_AuctionHouse.ReplicateItems()
   else
     ns.Print("This client has no full-scan API I know how to use.")
+    return
   end
+
+  -- If the game ignores the request (e.g. scanned too recently), don't wait forever.
+  local myGen = generation
+  C_Timer.After(90, function()
+    if scanMode and not processing and generation == myGen then
+      scanMode = nil
+      SetStatus("")
+      ns.Print("The AH didn't respond. Full scans are limited to about once every 15 minutes; try again later.")
+    end
+  end)
 end
 
 local function CreateScanButton()
@@ -109,7 +120,7 @@ local function CreateScanButton()
   local parent = AuctionFrame or AuctionHouseFrame
   if not parent then return end
 
-  button = CreateFrame("Button", "AuctionPriceSyncScanButton", parent, "UIPanelButtonTemplate")
+  button = CreateFrame("Button", "AuctionAvatarScanButton", parent, "UIPanelButtonTemplate")
   button:SetSize(110, 22)
   -- Adjust if it overlaps something in your client's AH layout.
   button:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -40, -14)

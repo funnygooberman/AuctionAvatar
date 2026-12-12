@@ -20,13 +20,13 @@ jobs:
       - name: Stamp version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          sed -i "s/^## Version: .*/## Version: ${GITHUB_REF_NAME#v}/" addon/AuctionPriceSync/AuctionPriceSync.toc
+          sed -i "s/^## Version: .*/## Version: ${GITHUB_REF_NAME#v}/" addon/AuctionAvatar/AuctionAvatar.toc
       - name: Zip addon
-        run: cd addon && zip -r ../AuctionPriceSync-addon.zip AuctionPriceSync
+        run: cd addon && zip -r ../AuctionAvatar-addon.zip AuctionAvatar
       - uses: actions/upload-artifact@v4
         with:
           name: addon
-          path: AuctionPriceSync-addon.zip
+          path: AuctionAvatar-addon.zip
 
   companion-windows:
     runs-on: windows-latest
@@ -36,17 +36,17 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyinstaller
-      - run: pyinstaller --onefile --name aps_companion companion/aps_companion.py
+      - run: pyinstaller --onefile --name auction_avatar companion/auction_avatar.py
       - name: Zip
         shell: pwsh
         run: |
           New-Item -ItemType Directory pkg | Out-Null
-          Copy-Item dist/aps_companion.exe, companion/config.example.json pkg/
-          Compress-Archive -Path pkg/* -DestinationPath AuctionPriceSync-Companion-Windows.zip
+          Copy-Item dist/auction_avatar.exe, companion/config.example.json pkg/
+          Compress-Archive -Path pkg/* -DestinationPath AuctionAvatar-Companion-Windows.zip
       - uses: actions/upload-artifact@v4
         with:
           name: companion-windows
-          path: AuctionPriceSync-Companion-Windows.zip
+          path: AuctionAvatar-Companion-Windows.zip
 
   companion-macos-arm64:
     # macos-latest runners are Apple Silicon (arm64).
@@ -57,19 +57,19 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyinstaller
-      - run: pyinstaller --onefile --target-arch arm64 --name aps_companion companion/aps_companion.py
+      - run: pyinstaller --onefile --target-arch arm64 --name auction_avatar companion/auction_avatar.py
       - name: Check architecture
-        run: file dist/aps_companion | grep arm64
+        run: file dist/auction_avatar | grep arm64
       - name: Zip
         run: |
           mkdir pkg
-          cp dist/aps_companion companion/config.example.json pkg/
-          chmod +x pkg/aps_companion
-          cd pkg && zip -X ../AuctionPriceSync-Companion-macOS-arm64.zip *
+          cp dist/auction_avatar companion/config.example.json pkg/
+          chmod +x pkg/auction_avatar
+          cd pkg && zip -X ../AuctionAvatar-Companion-macOS-arm64.zip *
       - uses: actions/upload-artifact@v4
         with:
           name: companion-macos-arm64
-          path: AuctionPriceSync-Companion-macOS-arm64.zip
+          path: AuctionAvatar-Companion-macOS-arm64.zip
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

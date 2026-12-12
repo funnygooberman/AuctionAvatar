@@ -29,7 +29,7 @@ local function ApplyDefaults(db, defaults)
 end
 
 function ns.Print(...)
-  print("|cff33ccffAuctionPriceSync|r:", ...)
+  print("|cff33ccffAuction Avatar|r:", ...)
 end
 
 -- Prices are tracked per realm and faction, since each faction has its own AH.
@@ -74,13 +74,13 @@ local function LoadPrices()
   wipe(ns.prices)
 
   -- 1) Prices downloaded from the server by the companion app.
-  local server = AuctionPriceSync_ServerData
+  local server = AuctionAvatar_ServerData
   if type(server) == "table" and type(server.realms) == "table" then
     ns.MergePriceString(server.realms[key])
   end
 
   -- 2) This player's own most recent scan (may be newer than the server's copy).
-  local mine = AuctionPriceSyncDB.scans[key]
+  local mine = AuctionAvatarDB.scans[key]
   if mine then
     ns.MergePriceString(mine.data)
   end
@@ -89,26 +89,26 @@ end
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("PLAYER_LOGIN")
 loader:SetScript("OnEvent", function()
-  AuctionPriceSyncDB = AuctionPriceSyncDB or {}
-  ApplyDefaults(AuctionPriceSyncDB, DEFAULTS)
+  AuctionAvatarDB = AuctionAvatarDB or {}
+  ApplyDefaults(AuctionAvatarDB, DEFAULTS)
   LoadPrices()
 end)
 
-SLASH_AUCTIONPRICESYNC1 = "/aps"
-SlashCmdList.AUCTIONPRICESYNC = function(msg)
+SLASH_AUCTIONAVATAR1 = "/aav"
+SlashCmdList.AUCTIONAVATAR = function(msg)
   msg = ((msg or ""):lower()):match("^%s*(.-)%s*$")
   if msg == "scan" then
     ns.StartScan()
   elseif msg == "" or msg == "status" then
     local key = ns.RealmKey()
-    local server = AuctionPriceSync_ServerData
+    local server = AuctionAvatar_ServerData
     local serverTime = server and server.updated or 0
-    local mine = AuctionPriceSyncDB.scans[key]
+    local mine = AuctionAvatarDB.scans[key]
     ns.Print(("Realm: %s | %d items with prices"):format(key, CountPrices()))
     ns.Print("Server data: " .. (serverTime > 0 and (ns.FormatAge(serverTime) .. " old") or "none (is the companion app running?)"))
     ns.Print("Your last scan: " .. (mine and (ns.FormatAge(mine.scannedAt) .. " ago") or "never"))
   else
-    ns.Print("/aps status - show data status")
-    ns.Print("/aps scan - full AH scan (AH must be open)")
+    ns.Print("/aav status - show data status")
+    ns.Print("/aav scan - full AH scan (AH must be open)")
   end
 end

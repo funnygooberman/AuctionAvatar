@@ -1,4 +1,4 @@
-# AuctionPriceSync
+# Auction Avatar
 
 Shows the lowest Auction House buyout under every item tooltip, adds a **Full Scan** button to the
 Auction House, and shares scan results with everyone through a server you host.
@@ -9,13 +9,13 @@ WoW addons **cannot access the internet**. Blizzard blocks it. Like TradeSkillMa
 uses a small companion program that runs next to the game and moves data through files:
 
 ```
- Scan in AH ─▶ /reload ─▶ SavedVariables/AuctionPriceSync.lua ─▶ companion ─▶ POST /api/scans ─▶ server
- Tooltip   ◀─ login/reload ◀─ AddOns/AuctionPriceSync/Data.lua ◀─ companion ◀─ GET /api/prices ◀─ server
+ Scan in AH ─▶ /reload ─▶ SavedVariables/AuctionAvatar.lua ─▶ companion ─▶ POST /api/scans ─▶ server
+ Tooltip   ◀─ login/reload ◀─ AddOns/AuctionAvatar/Data.lua ◀─ companion ◀─ GET /api/prices ◀─ server
 ```
 
 | Folder | What it is |
 |---|---|
-| `addon/AuctionPriceSync/` | The WoW addon |
+| `addon/AuctionAvatar/` | The WoW addon |
 | `companion/` | Companion app (Python, standard library only). Every user runs it. Built for Windows and Apple Silicon Macs. |
 | `server/` | API server and website (FastAPI + SQLite) plus Docker/Caddy files for DigitalOcean |
 | `.github/workflows/` | Builds the downloads and publishes them as a GitHub Release |
@@ -24,19 +24,19 @@ uses a small companion program that runs next to the game and moves data through
 
 ## 1. Install the addon
 
-1. Copy `addon/AuctionPriceSync` into your game's AddOns folder, for example
-   `C:\Program Files (x86)\World of Warcraft\_classic_era_\Interface\AddOns\AuctionPriceSync`.
+1. Copy `addon/AuctionAvatar` into your game's AddOns folder, for example
+   `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\AuctionAvatar`.
 2. **Check the interface version.** In game, type `/dump select(4, GetBuildInfo())`. If that number
-   isn't on the `## Interface:` line in `AuctionPriceSync.toc`, add it. Otherwise the addon shows as
+   isn't on the `## Interface:` line in `AuctionAvatar.toc`, add it. Otherwise the addon shows as
    "out of date".
 
 In game:
 - Hover any item to see the `AH lowest buyout:` line, how many are listed, and how old the price is.
-- Open the AH and click **Full Scan**, or type `/aps scan`. Blizzard allows a full scan about every
+- Open the AH and click **Full Scan**, or type `/aav scan`. Blizzard allows a full scan about every
   15 minutes. On large Auction Houses the game can freeze for a few seconds during a scan.
 - **After a scan, type `/reload`.** The game only writes addon data to disk on reload or logout,
   which is what lets the companion upload it.
-- `/aps status` shows how many prices are loaded and how old they are.
+- `/aav status` shows how many prices are loaded and how old they are.
 
 ## 2. Host the server on DigitalOcean
 
@@ -100,13 +100,13 @@ Players should follow the steps on the website: download the companion for Windo
 - `server_url`: your server. It's already filled in when downloaded from the website.
 - `wow_dir`: leave empty to find it automatically. It searches the usual install locations on
   Windows and `/Applications/World of Warcraft` on Mac, for a game folder that has the addon
-  installed. Otherwise set it to the game folder, for example `...\World of Warcraft\_classic_era_`.
+  installed. Otherwise set it to the game folder, for example `...\World of Warcraft\_forever_`.
 - `api_key`: **leave empty for normal users.** Only scanners need an upload key.
 
 It downloads new prices every 5 minutes and rewrites `Data.lua`. The addon loads that file on
 login, or when you `/reload`.
 
-To run from source instead: `python companion/aps_companion.py`, with `config.json` next to the
+To run from source instead: `python companion/auction_avatar.py`, with `config.json` next to the
 script. It needs Python 3.9 or newer, standard library only.
 
 The apps aren't code-signed. Windows SmartScreen shows a warning, and on Mac players run
