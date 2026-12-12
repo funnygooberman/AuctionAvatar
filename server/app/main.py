@@ -77,7 +77,9 @@ USE_BLIZZARD = bool(BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET)
 ITEM_INFO_SOURCE = "WoW Forever"
 ICON_URL = f"https://render.worldofwarcraft.com/forever-{BLIZZARD_REGION}/icons/56/{{icon}}.jpg"
 ICON_DIR = os.environ.get("ICON_DIR") or os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "icons")
-# Seconds between item lookups (two requests each). Blizzard allows 100 requests a second.
+# Item lookups (two requests each) run on this many threads at once, each waiting this many seconds
+# before a lookup. Blizzard allows 100 requests a second; this stays well under it.
+ITEM_INFO_WORKERS = max(1, int(os.environ.get("ITEM_INFO_WORKERS", "8")))
 ITEM_INFO_DELAY = float(os.environ.get("ITEM_INFO_DELAY", "0.1"))
 
 # id:min:qty:seen, optionally followed by :median:max (unit prices in copper)
@@ -221,6 +223,9 @@ def init_db() -> None:
         # Give those items one fresh try.
         if conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('item_info_retry_1', '1')").rowcount:
             conn.execute("UPDATE items SET info_at = NULL WHERE info_ok = 0")
+        # Vendor price 0 ("can't be sold to vendors") used to be stored as unknown: look those items up again.
+        if conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('vendor_zero_1', '1')").rowcount:
+            conn.execute("UPDATE items SET info_at = NULL WHERE info_ok = 1 AND vendor_price IS NULL")
         # Item info from anywhere but WoW: Forever's own data (older versions could use Wowhead's
         # Classic database) is looked up again, so everything shown comes from WoW: Forever.
         old_source = conn.execute("SELECT value FROM meta WHERE key = 'item_info_source'").fetchone()
@@ -521,7 +526,7 @@ def parse_item_info_lines(text: str, english: bool) -> list[dict]:
             "subclass_name": text_ok(f[4], 60) if english else None,
             "icon": icon,
             "item_level": num(f[6], 1000),
-            "vendor_price": (num(f[7], MAX_PRICE) or None),
+            "vendor_price": num(f[7], MAX_PRICE),  # 0: can't be sold to vendors
             "name": text_ok(f[8], 120),
         })
     return out
@@ -921,7 +926,8 @@ def lookup_blizzard(item_id: int) -> dict | None:
         "icon": icon,
         "icon_src": icon_src,
         "item_level": number(item.get("level")),
-        "vendor_price": min(number(item.get("sell_price")) or 0, MAX_PRICE) or None,
+        # 0: can't be sold to vendors. None: Blizzard didn't say.
+        "vendor_price": None if number(item.get("sell_price")) is None else min(item["sell_price"], MAX_PRICE),
     }
 
 
@@ -963,23 +969,32 @@ def fetch_item_info(limit: int = 100) -> int:
             (now - 7 * 86400, limit))]
     found = unknown = failed = 0
     last_error = ""
-    for n, item_id in enumerate(todo):
-        if n:
-            time.sleep(ITEM_INFO_DELAY)
+
+    def look(item_id: int):
+        """(info or None, error or None); runs on a worker thread."""
+        time.sleep(ITEM_INFO_DELAY)
         try:
             info = lookup_item(item_id)
-        except _Backoff:
-            raise
-        except Exception as e:
-            failed += 1
-            last_error = f"{type(e).__name__}: {e}"
+        except Exception as e:  # _Backoff included: handled below, after the other lookups finish
+            return None, e
+        if info and info["icon"]:
+            download_icon(info["icon"], info.get("icon_src"))
+        return info, None
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=ITEM_INFO_WORKERS) as pool:
+        results = list(zip(todo, pool.map(look, todo)))
+    backoff = next((e for _, (_, e) in results if isinstance(e, _Backoff)), None)
+    for item_id, (info, error) in results:
+        if error:
+            if not isinstance(error, _Backoff):
+                failed += 1
+                last_error = f"{type(error).__name__}: {error}"
             continue
         if info:
             found += 1
         else:
             unknown += 1
-        if info and info["icon"]:
-            download_icon(info["icon"], info.get("icon_src"))
         now = int(time.time())
         with _write_lock, closing(connect()) as conn, conn:
             if not info:
@@ -1002,6 +1017,8 @@ def fetch_item_info(limit: int = 100) -> int:
         _info_version += 1
         print(f"Item info ({ITEM_INFO_SOURCE}): {found} found, {unknown} unknown, {failed} failed"
               + (f" (last error: {last_error})" if failed else ""), flush=True)
+    if backoff:
+        raise backoff
     if todo and failed == len(todo):
         raise _Backoff(f"every lookup failed; last error: {last_error}")
     return len(todo)

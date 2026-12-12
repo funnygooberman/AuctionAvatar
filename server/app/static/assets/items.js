@@ -309,10 +309,10 @@
       stat("Lowest buyout", c ? AA.money(c.min) : "Not listed"),
       stat("Median", c ? AA.money(c.median ?? c.min) : "–"),
       stat("Listed", c ? c.qty.toLocaleString() : "0"),
-      stat("Sells to a vendor for", data.vendor ? AA.money(data.vendor) : "–"),
+      stat("Sells to a vendor for", data.vendor ? AA.money(data.vendor) : data.vendor === 0 ? "Can't be sold" : "Not known yet"),
     );
     body.appendChild(stats);
-    if (c) body.appendChild(el("p", "ip-note", `Scanned ${AA.ago(c.seen)}. Prices are per item.`));
+    if (c) body.appendChild(el("p", "ip-note", `Updated ${AA.ago(c.seen)}. Prices are per item.`));
 
     const h = data.history;
     if (h.length) {
