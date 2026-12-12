@@ -568,6 +568,7 @@ def store_item_info(upload: ItemInfoUpload) -> dict:
                 (r["icon"], r["class_id"] if class_name else None, class_name, r["subclass_name"], r["item_level"],
                  r["vendor_price"], r["quality"], r["name"], now, GAME_INFO, r["id"]))
             accepted += cur.rowcount
+    _health["items"]["game_last"] = {"at": now, "received": len(rows), "accepted": accepted}
     if accepted:
         _info_version += 1
         print(f"Item info (game client): {accepted} of {len(rows)} items filled in", flush=True)
@@ -830,6 +831,13 @@ def search_items(ruleset: str, q: str = "", sort: str = "name", dir: str = "asc"
 
 ICON_RE = re.compile(r"^[a-z0-9_\-]{1,100}$")
 _info_version = 0           # bumped when item info arrives, so cached market pages pick it up
+# What the background jobs did last, for the admin dashboard. Kept in memory, so it starts empty
+# after a restart.
+_health: dict = {"ah": {"houses": {}}, "items": {}}
+
+
+def note_error(job: str, message: str) -> None:
+    _health[job].update(error=message[:300], error_at=int(time.time()))
 _icon_lock = threading.Lock()
 _icon_failed: dict[str, float] = {}
 
@@ -1015,6 +1023,9 @@ def fetch_item_info(limit: int = 100) -> int:
                  info["item_level"], info["vendor_price"], info["quality"], now, item_id))
     if todo:
         _info_version += 1
+        _health["items"]["last_batch"] = {"at": int(time.time()), "found": found, "unknown": unknown, "failed": failed}
+        if failed:
+            note_error("items", last_error)
         print(f"Item info ({ITEM_INFO_SOURCE}): {found} found, {unknown} unknown, {failed} failed"
               + (f" (last error: {last_error})" if failed else ""), flush=True)
     if backoff:
@@ -1031,11 +1042,15 @@ def _item_info_loop() -> None:
         try:
             if fetch_item_info():
                 wait = 1
+            _health["items"].pop("paused_until", None)
         except _Backoff as e:
             print(f"Item info paused for 15 minutes: {e}", flush=True)
+            note_error("items", f"Paused for 15 minutes: {e}")
+            _health["items"]["paused_until"] = int(time.time()) + 900
             wait = 900
         except Exception as e:
             print(f"Item info failed: {e}", flush=True)
+            note_error("items", f"{type(e).__name__}: {e}")
         time.sleep(wait)
 
 
@@ -1158,10 +1173,14 @@ def fetch_auction_houses() -> int:
                     stored += 1
                     print(f"Blizzard AH: {realm_key} (house {house}): {result['items']} items, "
                           f"{result['removed']} removed", flush=True)
+                _health["ah"]["houses"][realm_key] = {"house": house, "ok": True, "at": int(time.time())}
             except _Backoff:
                 raise
             except Exception as e:
                 print(f"Blizzard AH: {realm_key} (house {house}) failed: {type(e).__name__}: {e}", flush=True)
+                _health["ah"]["houses"][realm_key] = {"house": house, "ok": False, "at": int(time.time()),
+                                                      "error": f"{type(e).__name__}: {e}"[:300]}
+                note_error("ah", f"{realm_key} (house {house}): {type(e).__name__}: {e}")
                 continue
             with _write_lock, closing(connect()) as conn, conn:
                 conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (meta_key, modified))
@@ -1174,11 +1193,14 @@ def _auction_loop() -> None:
         wait = AH_CHECK_INTERVAL
         try:
             fetch_auction_houses()
+            _health["ah"]["checked_at"] = int(time.time())
         except _Backoff as e:
             print(f"Blizzard AH paused for 15 minutes: {e}", flush=True)
+            note_error("ah", f"Paused for 15 minutes: {e}")
             wait = 900
         except Exception as e:
             print(f"Blizzard AH check failed: {type(e).__name__}: {e}", flush=True)
+            note_error("ah", f"Check failed: {type(e).__name__}: {e}")
         time.sleep(wait)
 
 
@@ -1493,7 +1515,8 @@ def admin_summary(days: int = 30):
             "active_range": one("SELECT COUNT(DISTINCT install_id) FROM activity WHERE day >= ?", first_day),
             "total_installs": one("SELECT COUNT(*) FROM installs"),
             "new_range": one("SELECT COUNT(*) FROM installs WHERE first_seen >= ?", since),
-            "scans_range": one("SELECT COUNT(*) FROM scans WHERE uploaded_at >= ?", since),
+            # Players' own scans; Blizzard's hourly readings are counted under health instead.
+            "scans_range": one("SELECT COUNT(*) FROM scans WHERE uploaded_at >= ? AND COALESCE(uploader, '') != 'blizzard'", since),
             "downloads_range": one("SELECT COALESCE(SUM(count), 0) FROM downloads WHERE day >= ?", first_day),
             "realms_fresh": one("SELECT COUNT(DISTINCT realm_key) FROM prices WHERE seen_at >= ?", now - 7 * 86400),
         }
@@ -1504,7 +1527,7 @@ def admin_summary(days: int = 30):
         for (ts,) in q("SELECT first_seen FROM installs WHERE first_seen >= ?", since):
             d = utc_day(ts)
             if d in daily: daily[d]["new"] += 1
-        for (ts,) in q("SELECT uploaded_at FROM scans WHERE uploaded_at >= ?", since):
+        for (ts,) in q("SELECT uploaded_at FROM scans WHERE uploaded_at >= ? AND COALESCE(uploader, '') != 'blizzard'", since):
             d = utc_day(ts)
             if d in daily: daily[d]["scans"] += 1
         for d, platform, n in q("SELECT day, platform, count FROM downloads WHERE day >= ?", first_day):
@@ -1520,16 +1543,38 @@ def admin_summary(days: int = 30):
         version_breakdown = breakdown("app_version")
 
         realm_scans = {rk: (n, last) for rk, n, last in q(
-            "SELECT realm_key, COUNT(*), MAX(uploaded_at) FROM scans WHERE uploaded_at >= ? GROUP BY realm_key", since)}
+            "SELECT realm_key, COUNT(*), MAX(uploaded_at) FROM scans WHERE uploaded_at >= ? "
+            "AND COALESCE(uploader, '') != 'blizzard' GROUP BY realm_key", since)}
+        realm_blizzard = {rk: last for rk, last in q(
+            "SELECT realm_key, MAX(scanned_at) FROM scans WHERE uploader = 'blizzard' GROUP BY realm_key")}
+        realm_items = {rk: n for rk, n in q(
+            "SELECT realm_key, COUNT(*) FROM prices WHERE seen_at >= ? GROUP BY realm_key", now - MAX_AGE_DAYS * 86400)}
         realm_players = {rk: n for rk, n in q(
             "SELECT realm_key, COUNT(DISTINCT install_id) FROM install_realms WHERE last_seen >= ? GROUP BY realm_key",
             since)}
+        houses = _health["ah"]["houses"]
         realms = sorted(
-            ({"realm_key": rk, "players": realm_players.get(rk, 0),
+            ({"realm_key": rk, "players": realm_players.get(rk, 0), "items": realm_items.get(rk, 0),
+              "blizzard_at": realm_blizzard.get(rk), "blizzard_error": (houses.get(rk) or {}).get("error"),
               "scans": realm_scans.get(rk, (0, None))[0], "last_scan": realm_scans.get(rk, (0, None))[1]}
-             for rk in set(realm_scans) | set(realm_players)),
-            key=lambda r: (-r["players"], -r["scans"], r["realm_key"]),
+             for rk in set(realm_scans) | set(realm_players) | set(realm_blizzard) | set(realm_items)),
+            key=lambda r: r["realm_key"],
         )
+
+        # Item details for items with prices: where they came from
+        info = dict(q(
+            "SELECT CASE WHEN i.item_id IS NULL OR i.info_at IS NULL THEN 'pending' WHEN i.info_ok = 1 THEN 'blizzard' "
+            "WHEN i.info_ok = 2 THEN 'game' ELSE 'waiting' END, COUNT(*) FROM "
+            "(SELECT DISTINCT item_id FROM prices WHERE seen_at >= ?) p LEFT JOIN items i ON i.item_id = p.item_id "
+            "GROUP BY 1", now - MAX_AGE_DAYS * 86400))
+        known = one("SELECT COUNT(*) FROM (SELECT DISTINCT item_id FROM prices WHERE seen_at >= ?) p "
+                    "JOIN items i ON i.item_id = p.item_id WHERE i.info_ok IN (1, 2) AND i.icon IS NOT NULL",
+                    now - MAX_AGE_DAYS * 86400)
+        vendor = one("SELECT COUNT(*) FROM (SELECT DISTINCT item_id FROM prices WHERE seen_at >= ?) p "
+                     "JOIN items i ON i.item_id = p.item_id WHERE i.info_ok IN (1, 2) AND i.vendor_price IS NOT NULL",
+                     now - MAX_AGE_DAYS * 86400)
+        newest_blizzard = one("SELECT MAX(scanned_at) FROM scans WHERE uploader = 'blizzard'")
+        blizzard_24h = one("SELECT COUNT(*) FROM scans WHERE uploader = 'blizzard' AND uploaded_at >= ?", now - 86400)
 
         scans_by_install = {i: n for i, n in q(
             "SELECT install_id, COUNT(*) FROM scans WHERE install_id IS NOT NULL GROUP BY install_id")}
@@ -1547,9 +1592,32 @@ def admin_summary(days: int = 30):
                 "WHERE last_seen >= ? ORDER BY last_seen DESC LIMIT 1000", since)
         ]
 
+    latest = None
+    try:
+        with open(os.path.join(DOWNLOADS_DIR, "version.txt"), "r", encoding="utf-8") as f:
+            latest = f.read().strip().lstrip("v") or None
+    except OSError:
+        pass
+    ah, items = _health["ah"], _health["items"]
+    health = {
+        "blizzard": {
+            "enabled": BLIZZARD_AUCTIONS, "newest": newest_blizzard, "updates_24h": blizzard_24h,
+            "checked_at": ah.get("checked_at"), "error": ah.get("error"), "error_at": ah.get("error_at"),
+            "houses_ok": sum(1 for h in ah["houses"].values() if h["ok"]),
+            "houses_failed": sorted(k for k, h in ah["houses"].items() if not h["ok"]),
+        },
+        "items": {
+            "enabled": USE_BLIZZARD, "blizzard": info.get("blizzard", 0), "game": info.get("game", 0),
+            "waiting": info.get("waiting", 0), "pending": info.get("pending", 0), "with_icon": known,
+            "with_vendor": vendor, "last_batch": items.get("last_batch"), "game_last": items.get("game_last"),
+            "error": items.get("error"), "error_at": items.get("error_at"), "paused_until": items.get("paused_until"),
+        },
+        "latest_version": latest,
+    }
     return {
         "generated_at": now,
         "days": days,
+        "health": health,
         "kpis": kpis,
         "daily": [daily[d] for d in day_list],
         "os": os_breakdown,

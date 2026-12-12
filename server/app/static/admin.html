@@ -19,8 +19,10 @@
     --border: rgba(11, 11, 11, 0.10);
     --series-1: #257de0;
     --series-2: #f47230;
+    --series-3: #00b894;
     --good: #0aac23;
     --warning: #fbb315;
+    --critical: #dc3c3d;
     --idle: #c2c2c2;
     --hover: rgba(11, 11, 11, 0.04);
     --accent: #4f46e5;
@@ -37,6 +39,7 @@
       --border: rgba(255, 255, 255, 0.10);
       --series-1: #338ced;
       --series-2: #e76624;
+      --series-3: #00a888;
       --idle: #474747;
       --hover: rgba(255, 255, 255, 0.05);
       --accent: #818cf8;
@@ -151,10 +154,26 @@
   }
   .data-table { margin-top: 14px; max-height: 260px; overflow: auto; }
   .empty-row td { text-align: center; color: var(--text-secondary); padding: 28px; }
+  .section-title { margin: 28px 0 10px; font-size: 13px; font-weight: 650; color: var(--text-secondary); letter-spacing: .02em; }
+  .section-title:first-of-type { margin-top: 4px; }
+  .three { grid-template-columns: repeat(3, 1fr); }
+  .health .value { font-size: 28px; font-weight: 650; letter-spacing: -0.02em; margin: 10px 0 2px; }
+  .health .note { color: var(--text-secondary); font-size: 13px; }
+  .health .problem { margin-top: 10px; font-size: 13px; color: var(--text-primary); border-left: 3px solid var(--critical); padding: 2px 0 2px 10px; overflow-wrap: anywhere; }
+  .health .problem .muted { display: block; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 2px 9px 2px 7px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; }
+  .stack { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin: 14px 0 10px; background: var(--grid); gap: 2px; }
+  .stack span { min-width: 3px; }
+  .stack-legend { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; }
+  .stack-legend .k { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+  .stack-legend .k i { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+  .stack-legend b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+  .show-all { margin-top: 12px; }
   .error { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; margin-bottom: 16px; }
 
   @media (max-width: 900px) {
-    .overview, .two { grid-template-columns: 1fr; }
+    .overview, .two, .three { grid-template-columns: 1fr; }
     .tiles { grid-template-columns: repeat(2, 1fr); }
     .tile:nth-child(3n) { border-right: 1px solid var(--border); }
     .tile:nth-child(2n) { border-right: 0; }
@@ -184,6 +203,26 @@
   <div class="error" id="error" hidden></div>
 
   <main id="main">
+    <h2 class="section-title">Health</h2>
+    <div class="grid three">
+      <div class="card health" id="health-blizzard">
+        <div class="card-head"><div><h2>Blizzard Auction House data</h2><p class="desc">Read every hour for each ruleset and faction.</p></div><span class="pill"></span></div>
+        <div class="value">–</div><div class="note"></div><div class="problem" hidden></div>
+      </div>
+      <div class="card health" id="health-items">
+        <div class="card-head"><div><h2>Item details</h2><p class="desc">Icons, categories and vendor prices for items with prices.</p></div><span class="pill"></span></div>
+        <div class="value">–</div>
+        <div class="stack" aria-hidden="true"></div>
+        <div class="stack-legend"></div>
+        <div class="note" style="margin-top:10px"></div><div class="problem" hidden></div>
+      </div>
+      <div class="card health" id="health-version">
+        <div class="card-head"><div><h2>App version</h2><p class="desc">Active players on the newest release.</p></div><span class="pill"></span></div>
+        <div class="value">–</div><div class="note"></div>
+      </div>
+    </div>
+
+    <h2 class="section-title">Players</h2>
     <div class="grid overview">
       <div class="card hero">
         <div class="label">Active players, last 7 days</div>
@@ -194,7 +233,7 @@
         <div class="tile"><div class="label">Active in last 24 hours</div><div class="value" data-kpi="active_24h">–</div></div>
         <div class="tile"><div class="label" data-range-label="New players">New players</div><div class="value" data-kpi="new_range">–</div></div>
         <div class="tile"><div class="label">All-time players</div><div class="value" data-kpi="total_installs">–</div></div>
-        <div class="tile"><div class="label" data-range-label="Scans uploaded">Scans uploaded</div><div class="value" data-kpi="scans_range">–</div></div>
+        <div class="tile"><div class="label" data-range-label="Player scans">Player scans</div><div class="value" data-kpi="scans_range">–</div></div>
         <div class="tile"><div class="label" data-range-label="Downloads">Downloads</div><div class="value" data-kpi="downloads_range">–</div></div>
         <div class="tile"><div class="label">Rulesets with fresh prices</div><div class="value" data-kpi="realms_fresh">–</div></div>
       </div>
@@ -226,7 +265,7 @@
       </div>
       <div class="card">
         <div class="card-head">
-          <div><h2>Scans uploaded per day</h2><p class="desc">Full AH scans sent in by players.</p></div>
+          <div><h2>Player scans per day</h2><p class="desc">Optional full scans players made in game. Blizzard's hourly data isn't counted.</p></div>
           <button class="link-btn" data-table-toggle="scans-table">Show table</button>
         </div>
         <div class="chart" id="scans-chart"></div>
@@ -245,18 +284,20 @@
       </div>
     </div>
 
+    <h2 class="section-title">Rulesets</h2>
     <div class="grid">
       <div class="card">
-        <div class="card-head"><div><h2>Rulesets</h2><p class="desc">Where players log in and scan, in this period.</p></div></div>
+        <div class="card-head"><div><h2>Auction Houses</h2><p class="desc">Items with prices, when Blizzard's data last arrived, and players and their scans in this period.</p></div></div>
         <div class="table-scroll">
           <table>
-            <thead><tr><th>Ruleset</th><th>Faction</th><th class="num">Players</th><th class="num">Scans</th><th>Last scan</th></tr></thead>
+            <thead><tr><th>Ruleset</th><th>Faction</th><th class="num">Items</th><th>Blizzard data</th><th class="num">Players</th><th class="num">Player scans</th><th>Last player scan</th></tr></thead>
             <tbody id="realm-rows"></tbody>
           </table>
         </div>
       </div>
     </div>
 
+    <h2 class="section-title">Installs</h2>
     <div class="grid">
       <div class="card">
         <div class="card-head">
@@ -271,13 +312,14 @@
               <th data-sort="version">Version</th>
               <th>Rulesets</th>
               <th class="num" data-sort="days_active">Days active</th>
-              <th class="num" data-sort="scans">Scans</th>
+              <th class="num" data-sort="scans">Player scans</th>
               <th data-sort="first_seen">First seen</th>
               <th data-sort="last_seen">Last seen <span class="arrow">↓</span></th>
             </tr></thead>
             <tbody id="player-rows"></tbody>
           </table>
         </div>
+        <button class="link-btn show-all" id="show-all" hidden></button>
       </div>
     </div>
   </main>
@@ -290,6 +332,8 @@
   let data = null;
   let days = 30;
   let sort = { key: "last_seen", dir: -1 };
+  let showAll = false;
+  const PLAYER_ROWS = 25;
 
   const $ = sel => document.querySelector(sel);
   const el = (tag, cls, text) => {
@@ -494,7 +538,7 @@
     container.appendChild(t);
   }
 
-  function hbars(container, items) {
+  function hbars(container, items, badgeFor) {
     container.textContent = "";
     if (!items.length) { container.appendChild(el("div", "muted", "No data yet.")); return; }
     const total = items.reduce((s, x) => s + x.count, 0);
@@ -505,6 +549,7 @@
       row.tabIndex = 0;
       const name = el("div", "name", it.label);
       name.title = it.label;
+      if (badgeFor && it.label === badgeFor) name.appendChild(el("span", "badge", "Newest"));
       const track = el("div", "bar-track");
       const fill = el("div", "bar-fill");
       fill.style.width = `calc(${(it.count / max) * 100}% - 48px)`;
@@ -527,8 +572,109 @@
     return span;
   }
 
+  // ---------- health
+  const STATUS = {
+    good: ["var(--good)", "Working"], warning: ["var(--warning)", "Needs a look"],
+    critical: ["var(--critical)", "Not working"], idle: ["var(--idle)", "Off"], busy: ["var(--series-1)", "In progress"],
+  };
+  function setPill(card, kind, label) {
+    const pill = card.querySelector(".pill");
+    pill.textContent = "";
+    const i = el("i"); i.style.background = STATUS[kind][0];
+    pill.append(i, document.createTextNode(label || STATUS[kind][1]));
+  }
+  function setProblem(card, text, at) {
+    const p = card.querySelector(".problem");
+    p.hidden = !text;
+    if (!text) return;
+    p.textContent = "";
+    p.append(el("span", "muted", "Last error, " + ago(at)), document.createTextNode(text));
+  }
+  const hoursSince = ts => ts ? (Date.now() / 1000 - ts) / 3600 : Infinity;
+  // Blizzard publishes each house about once an hour.
+  const freshness = ts => { const h = hoursSince(ts); return h < 2 ? "good" : h < 6 ? "warning" : "critical"; };
+
+  function renderHealth() {
+    const h = data.health;
+    // Blizzard Auction House data
+    const b = h.blizzard, bc = $("#health-blizzard");
+    const recentError = b.error && hoursSince(b.error_at) < 2;
+    if (!b.enabled) {
+      setPill(bc, "idle");
+      bc.querySelector(".value").textContent = "Not set up";
+      bc.querySelector(".note").textContent = "Add BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET to the server's .env.";
+    } else {
+      const kind = b.houses_failed.length ? "warning" : freshness(b.newest);
+      setPill(bc, kind, kind === "good" ? "Working" : kind === "warning" ? (b.houses_failed.length ? "Some houses failing" : "Delayed") : "Stale");
+      bc.querySelector(".value").textContent = b.newest ? "Updated " + ago(b.newest) : "No data yet";
+      const notes = [`${fmt(b.updates_24h)} house updates in the last 24 h`];
+      if (b.checked_at) notes.push("checked " + ago(b.checked_at));
+      if (b.houses_failed.length) notes.push("failing: " + b.houses_failed.join(", "));
+      bc.querySelector(".note").textContent = notes.join(" · ") + ".";
+    }
+    setProblem(bc, recentError ? b.error : null, b.error_at);
+
+    // Item details
+    const it = h.items, ic = $("#health-items");
+    const total = it.blizzard + it.game + it.waiting + it.pending;
+    const done = it.blizzard + it.game;
+    const paused = it.paused_until && it.paused_until > Date.now() / 1000;
+    if (!it.enabled) setPill(ic, "idle");
+    else if (paused) setPill(ic, "warning", "Paused");
+    else if (it.pending) setPill(ic, "busy", "Looking up");
+    else setPill(ic, "good", "Done");
+    ic.querySelector(".value").textContent = total ? `${Math.floor(done / total * 100)}% have details` : "No items yet";
+    const parts = [
+      { n: it.blizzard, name: "From Blizzard's data", color: "var(--series-1)" },
+      { n: it.game, name: "From players' game", color: "var(--series-3)" },
+      { n: it.waiting, name: "Waiting for a player's game", color: "var(--series-2)" },
+      { n: it.pending, name: "Not looked up yet", color: "var(--idle)" },
+    ];
+    const stack = ic.querySelector(".stack"), legend = ic.querySelector(".stack-legend");
+    stack.textContent = ""; legend.textContent = "";
+    for (const part of parts) {
+      if (part.n && total) {
+        const seg = el("span"); seg.style.background = part.color; seg.style.flex = String(part.n);
+        stack.appendChild(seg);
+      }
+      const k = el("span", "k"); const i = el("i"); i.style.background = part.color;
+      k.append(i, document.createTextNode(part.name));
+      legend.append(k, el("b", null, fmt(part.n)));
+    }
+    const notes = [`${fmt(it.with_icon)} with icons`, `${fmt(it.with_vendor)} with vendor prices`];
+    if (it.game_last) notes.push(`last details from a game ${ago(it.game_last.at)}`);
+    ic.querySelector(".note").textContent = notes.join(" · ") + ".";
+    setProblem(ic, it.error && hoursSince(it.error_at) < 2 ? it.error : null, it.error_at);
+
+    // App version
+    const vc = $("#health-version"), latest = h.latest_version;
+    const active = data.versions.reduce((s, v) => s + v.count, 0);
+    const onLatest = latest ? (data.versions.find(v => v.label === latest) || { count: 0 }).count : 0;
+    if (!latest || !active) {
+      setPill(vc, "idle", latest ? "No players yet" : "Unknown");
+      vc.querySelector(".value").textContent = latest ? "v" + latest : "–";
+      vc.querySelector(".note").textContent = latest ? "Newest release." : "No release found in the downloads folder.";
+    } else {
+      const share = Math.round(onLatest / active * 100);
+      setPill(vc, share >= 80 ? "good" : "busy", share >= 80 ? "Up to date" : "Updating");
+      vc.querySelector(".value").textContent = `${share}% on v${latest}`;
+      vc.querySelector(".note").textContent = `${fmt(onLatest)} of ${fmt(active)} players active in the last ${data.days} days. Apps update themselves within a few hours.`;
+    }
+  }
+
+  function freshCell(ts, error) {
+    const span = el("span", "status");
+    const i = el("i");
+    const kind = error ? "critical" : freshness(ts);
+    i.style.background = STATUS[kind][0];
+    span.append(i, document.createTextNode(error ? "Failed" : ago(ts)));
+    if (error) span.title = error;
+    return span;
+  }
+
   // ---------- render
   function render() {
+    renderHealth();
     const k = data.kpis;
     $("#hero").textContent = fmt(k.active_7d);
     $("#hero-note").textContent = `${fmt(k.active_range)} active in the last ${data.days} days. Counts players whose app checked in.`;
@@ -557,20 +703,23 @@
     dataTable($("#scans-table"), daily, [{ name: "Day", get: r => dayLabel(r.day) }, { name: "Scans", num: true, get: r => fmt(r.scans) }]);
 
     hbars($("#os-bars"), data.os);
-    hbars($("#version-bars"), data.versions);
+    hbars($("#version-bars"), data.versions, data.health.latest_version);
 
     const rb = $("#realm-rows");
     rb.textContent = "";
     if (!data.realms.length) {
-      const tr = el("tr", "empty-row"); const td = el("td", null, "No ruleset activity in this period."); td.colSpan = 5; tr.appendChild(td); rb.appendChild(tr);
+      const tr = el("tr", "empty-row"); const td = el("td", null, "No Auction House data yet."); td.colSpan = 7; tr.appendChild(td); rb.appendChild(tr);
     }
     for (const r of data.realms) {
       const [realm, faction] = splitRealm(r.realm_key);
       const tr = el("tr");
-      tr.append(el("td", null, realm), el("td", "muted", faction), el("td", "num", fmt(r.players)), el("td", "num", fmt(r.scans)));
+      const bliz = el("td");
+      if (r.blizzard_at || r.blizzard_error) bliz.appendChild(freshCell(r.blizzard_at, r.blizzard_error));
+      else bliz.appendChild(el("span", "muted", "None"));
       const last = el("td");
       if (r.last_scan) last.appendChild(statusCell(r.last_scan)); else last.appendChild(el("span", "muted", "Never"));
-      tr.appendChild(last);
+      tr.append(el("td", null, realm), el("td", "muted", faction === "Neutral" ? "Blackwater" : faction), el("td", "num", fmt(r.items)),
+        bliz, el("td", "num", fmt(r.players)), el("td", "num", fmt(r.scans)), last);
       rb.appendChild(tr);
     }
     renderPlayers();
@@ -594,7 +743,11 @@
       const tr = el("tr", "empty-row"); const td = el("td", null, data.players.length ? "No players match." : "No players yet."); td.colSpan = 8; tr.appendChild(td); body.appendChild(tr);
       return;
     }
-    for (const p of rows.slice(0, 500)) {
+    const limit = showAll || q ? 500 : PLAYER_ROWS;
+    const more = $("#show-all");
+    more.hidden = rows.length <= PLAYER_ROWS || !!q;
+    more.textContent = showAll ? "Show fewer" : `Show all ${fmt(rows.length)}`;
+    for (const p of rows.slice(0, limit)) {
       const tr = el("tr");
       const id = el("td");
       const code = el("span", "mono", p.install_id.slice(0, 8));
@@ -639,6 +792,7 @@
   }));
   $("#refresh").addEventListener("click", load);
   $("#player-search").addEventListener("input", () => data && renderPlayers());
+  $("#show-all").addEventListener("click", () => { showAll = !showAll; renderPlayers(); });
   document.querySelectorAll("th[data-sort]").forEach(th => th.addEventListener("click", () => {
     const key = th.dataset.sort;
     sort = { key, dir: sort.key === key ? -sort.dir : (["install_id", "os", "version"].includes(key) ? 1 : -1) };
