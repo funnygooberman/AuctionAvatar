@@ -9,6 +9,7 @@ Writes, next to this file:
   AuctionAvatar.ico    Windows: the tile filling the square, every size Windows asks for
   AuctionAvatar.icns   macOS: Apple's icon grid (a smaller rounded square with a soft shadow)
   window.png           the window's title bar and taskbar icon (256 px)
+  header-32/48/64.png  the logo in the window's header, for different screen scales
 """
 
 import os
@@ -76,11 +77,13 @@ def main() -> None:
     win.save(os.path.join(HERE, "AuctionAvatar.ico"), sizes=[(n, n) for n in sizes],
              append_images=[win_tile(n) for n in sizes[:-1]])
     win.save(os.path.join(HERE, "window.png"))
+    for n in (32, 48, 64):
+        win_tile(n).save(os.path.join(HERE, f"header-{n}.png"))
     # macOS: Apple's grid puts an 824 px rounded square in a 1024 px canvas, with a shadow.
     mac = tile(1024, inset=100 / 1024, radius=185 / 1024, glyph=0.5, shadow=True)
     mac.save(os.path.join(HERE, "AuctionAvatar.icns"))
     mac.save(os.path.join(HERE, "preview-mac.png"))
-    print("Wrote AuctionAvatar.ico, AuctionAvatar.icns, window.png and preview-mac.png")
+    print("Wrote AuctionAvatar.ico, AuctionAvatar.icns, window.png, header-*.png and preview-mac.png")
 
 
 if __name__ == "__main__":

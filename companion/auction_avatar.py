@@ -944,6 +944,67 @@ def open_folder(path: str) -> None:
         subprocess.Popen(["xdg-open", path])
 
 
+# Colors, matching the website. The window follows the system's light or dark setting.
+THEMES = {
+    "light": {
+        "bg": "#f4f5f9", "card": "#ffffff", "border": "#e3e5ee", "text": "#111827", "muted": "#6b7280",
+        "accent": "#4f46e5", "accent_hover": "#4338ca", "accent_text": "#ffffff",
+        "subtle": "#eceef5", "subtle_hover": "#e0e3ee", "log_bg": "#fafbfd", "log_text": "#374151",
+        "hint_bg": "#eef2ff", "hint_text": "#3730a3",
+        "ok": "#16a34a", "warn": "#d97706", "bad": "#dc2626", "idle": "#9ca3af",
+    },
+    "dark": {
+        "bg": "#0f1115", "card": "#171a21", "border": "#272b36", "text": "#e5e7eb", "muted": "#9aa1ad",
+        "accent": "#6366f1", "accent_hover": "#818cf8", "accent_text": "#ffffff",
+        "subtle": "#232733", "subtle_hover": "#2d3241", "log_bg": "#13161c", "log_text": "#c3c8d2",
+        "hint_bg": "#1e1b4b", "hint_text": "#c7d2fe",
+        "ok": "#22c55e", "warn": "#f59e0b", "bad": "#f87171", "idle": "#6b7280",
+    },
+}
+
+
+def system_dark(root=None) -> bool:
+    """Whether the system is set to dark mode (Windows: apps; macOS: appearance)."""
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+                return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
+        except OSError:
+            return False
+    if sys.platform == "darwin":
+        if root is not None:
+            try:  # Tk 8.6.10+ knows the window's appearance
+                return bool(int(root.tk.call("::tk::unsupported::MacWindowStyle", "isdark", root._w)))
+            except (tk.TclError, ValueError):
+                pass
+        try:
+            out = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            return out.strip() == "Dark"
+        except Exception:
+            return False
+    return False
+
+
+def set_windows_title_bar(root, dark: bool) -> None:
+    """Windows 10 and 11 draw the title bar light unless told otherwise."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        value = ctypes.c_int(1 if dark else 0)
+        for attribute in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE; 19 on Windows 10 before 20H1
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(value),
+                                                         ctypes.sizeof(value)) == 0:
+                break
+    except Exception:
+        pass
+
+
 class AppWindow:
     """The app's window. The syncing runs on a worker thread; it sends log lines and status changes
     through a queue, which the window reads a few times a second (Tk isn't thread-safe)."""
@@ -957,83 +1018,196 @@ class AppWindow:
         self.config = None
         self.companion = None
         self.stop = None
+        self.needs_folder = False
         self.started_at = time.time()
+        self.painted = []       # (widget, {option: color name}) to recolor when the theme changes
+        self.dark = system_dark(root)
+        self.colors = THEMES["dark" if self.dark else "light"]
 
+        root.withdraw()  # build and color everything before showing it, so it doesn't flash
         root.title("Auction Avatar")
-        root.minsize(560, 460)
+        root.minsize(600, 560)
         root.protocol("WM_DELETE_WINDOW", self.quit)
 
-        base = tkfont.nametofont("TkDefaultFont")
-        title_font = base.copy()
-        title_font.configure(size=base.cget("size") + 6, weight="bold")
-        bold = base.copy()
-        bold.configure(weight="bold")
-        self.fonts = (title_font, bold)  # keep references, or Tk drops the fonts
-        style = ttk.Style()
-        style.configure("Muted.TLabel", foreground="#666666")
-        style.configure("Hint.TLabel", foreground="#1a6fc9", font=bold)
+        base = tkfont.nametofont("TkDefaultFont").actual()
+        family = base["family"]
+        body = abs(base["size"]) + (1 if sys.platform == "win32" else 0)
+        self.fonts = {
+            "body": tkfont.Font(family=family, size=body),
+            "bold": tkfont.Font(family=family, size=body, weight="bold"),
+            "small": tkfont.Font(family=family, size=body - 1),
+            "label": tkfont.Font(family=family, size=body - 1, weight="bold"),
+            "headline": tkfont.Font(family=family, size=body + 3, weight="bold"),
+            "title": tkfont.Font(family=family, size=body + 6, weight="bold"),
+            "mono": tkfont.Font(family=next((f for f in ("Consolas", "Menlo", "SF Mono")
+                                             if f in tkfont.families(root)),
+                                            tkfont.nametofont("TkFixedFont").actual()["family"]), size=body - 1),
+        }
+        self.style = ttk.Style(root)
+        self.style.theme_use("clam")  # the one ttk theme that lets every color be set
 
-        outer = ttk.Frame(root, padding=16)
+        outer = self.frame(root, "bg", padx=22, pady=18)
         outer.pack(fill="both", expand=True)
 
-        head = ttk.Frame(outer)
+        # Header: logo, name, version
+        head = self.frame(outer, "bg")
         head.pack(fill="x")
-        ttk.Label(head, text="Auction Avatar", font=title_font).pack(side="left")
-        ttk.Label(head, text=f"Version {APP_VERSION}", style="Muted.TLabel").pack(side="right")
+        self.logo = self.load_logo()
+        if self.logo:
+            self.paint(tk.Label(head, image=self.logo, bd=0), bg="bg").pack(side="left", padx=(0, 10))
+        self.paint(tk.Label(head, text="Auction Avatar", font=self.fonts["title"]), bg="bg", fg="text").pack(side="left")
+        pill = self.paint(tk.Label(head, text=f"Version {APP_VERSION}", font=self.fonts["small"], padx=10, pady=3),
+                          bg="subtle", fg="muted")
+        pill.pack(side="right")
 
-        grid = ttk.Frame(outer, padding=(0, 12, 0, 4))
-        grid.pack(fill="x")
-        grid.columnconfigure(1, weight=1)
-        self.vars = {}
+        # Status card: a colored dot, a headline and what it means
+        status_card = self.card(outer)
+        status_card.pack(fill="x", pady=(16, 0))
+        inner = self.frame(status_card, "card", padx=18, pady=16)
+        inner.pack(fill="x")
+        self.dot = self.paint(tk.Canvas(inner, width=16, height=16, highlightthickness=0, bd=0), bg="card")
+        self.dot.pack(side="left", anchor="n", pady=(7, 0))
+        self.dot_shape = self.dot.create_oval(2, 2, 14, 14, width=0)
+        text_col = self.frame(inner, "card")
+        text_col.pack(side="left", fill="x", expand=True, padx=(12, 0))
+        self.headline = self.paint(tk.Label(text_col, font=self.fonts["headline"], anchor="w"), bg="card", fg="text")
+        self.headline.pack(fill="x")
+        self.detail = self.paint(tk.Label(text_col, font=self.fonts["body"], anchor="w", justify="left",
+                                          wraplength=420), bg="card", fg="muted")
+        self.detail.pack(fill="x", pady=(2, 0))
+        # Wrap text to the space there is (fixed pixel widths wrap too early on scaled screens).
+        text_col.bind("<Configure>", lambda e: self.detail.configure(wraplength=max(200, e.width - 4)))
+        self.primary_btn = ttk.Button(inner, text="Choose WoW folder", style="Accent.TButton",
+                                      command=self.choose_folder)
 
-        def row(r, key, label):
-            ttk.Label(grid, text=label, font=bold).grid(row=r, column=0, sticky="nw", padx=(0, 14), pady=3)
-            self.vars[key] = tk.StringVar(value="")
-            value = ttk.Label(grid, textvariable=self.vars[key], wraplength=360, justify="left")
-            value.grid(row=r, column=1, sticky="w", pady=3)
-            return value
+        # Details card: one row per thing the app does
+        details = self.card(outer)
+        details.pack(fill="x", pady=(12, 0))
+        self.values = {}
+        rows = [("prices", "PRICES", None), ("scans", "YOUR SCANS", None),
+                ("wow", "WOW FOLDER", ("Change", self.choose_folder)),
+                ("updates", "UPDATES", ("Check now", self.check_updates))]
+        self.row_buttons = {}
+        for n, (key, label, button) in enumerate(rows):
+            if n:
+                self.paint(tk.Frame(details, height=1), bg="border").pack(fill="x", padx=18)
+            row = self.frame(details, "card", padx=18, pady=11)
+            row.pack(fill="x")
+            row.columnconfigure(1, weight=1)
+            self.paint(tk.Label(row, text=label, font=self.fonts["label"], width=12, anchor="nw"),
+                       bg="card", fg="muted").grid(row=0, column=0, sticky="nw", pady=(1, 0))
+            value = self.paint(tk.Label(row, font=self.fonts["body"], anchor="w", justify="left", wraplength=330),
+                               bg="card", fg="text")
+            value.grid(row=0, column=1, sticky="w", padx=(8, 8))
+            self.values[key] = value
+            btn = None
+            if button:
+                btn = ttk.Button(row, text=button[0], style="Subtle.TButton", command=button[1])
+                btn.grid(row=0, column=2, sticky="e")
+                self.row_buttons[key] = btn
 
-        status_cell = ttk.Frame(grid)
-        ttk.Label(grid, text="Status", font=bold).grid(row=0, column=0, sticky="nw", padx=(0, 14), pady=3)
-        status_cell.grid(row=0, column=1, sticky="w", pady=3)
-        self.dot = tk.Label(status_cell, text="\u25cf", fg="#999999")
-        self.dot.pack(side="left", anchor="n")
-        self.vars["state"] = tk.StringVar(value="Starting...")
-        ttk.Label(status_cell, textvariable=self.vars["state"], wraplength=340,
-                  justify="left").pack(side="left", padx=(4, 0))
+            def rewrap(e, value=value, btn=btn, row=row):
+                label_w = row.grid_bbox(0, 0)[2]
+                value.configure(wraplength=max(160, e.width - label_w - (btn.winfo_width() if btn else 0) - 60))
+            row.bind("<Configure>", rewrap)
 
-        row(1, "wow", "WoW folder")
-        self.choose_btn = ttk.Button(grid, text="Change...", command=self.choose_folder)
-        self.choose_btn.grid(row=1, column=2, sticky="e", padx=(8, 0))
-        row(2, "prices", "Prices")
-        row(3, "scans", "Your scans")
-        row(4, "updates", "Updates")
-        self.update_btn = ttk.Button(grid, text="Check now", command=self.check_updates, state="disabled")
-        self.update_btn.grid(row=4, column=2, sticky="e", padx=(8, 0))
+        # Banner for new prices
+        self.hint = self.frame(outer, "hint_bg", padx=14, pady=9)
+        self.paint(tk.Label(self.hint, text="New prices downloaded. Type /reload in game to load them.",
+                            font=self.fonts["bold"], anchor="w"), bg="hint_bg", fg="hint_text").pack(fill="x")
 
-        self.hint = ttk.Label(outer, text="", style="Hint.TLabel")
-        self.hint.pack(fill="x", pady=(2, 8))
+        # Folder buttons
+        self.actions = self.frame(outer, "bg")
+        self.actions.pack(fill="x", pady=(12, 0))
+        ttk.Button(self.actions, text="Open addon folder", style="Subtle.TButton",
+                   command=self.open_addon_folder).pack(side="left")
+        ttk.Button(self.actions, text="Open app folder", style="Subtle.TButton",
+                   command=lambda: open_folder(BASE_DIR)).pack(side="left", padx=(8, 0))
 
-        actions = ttk.Frame(outer)
-        actions.pack(fill="x", pady=(0, 8))
-        ttk.Button(actions, text="Open addon folder", command=self.open_addon_folder).pack(side="left")
-        ttk.Button(actions, text="Open app folder", command=lambda: open_folder(BASE_DIR)).pack(side="left", padx=8)
-
-        # Packed before the log, so a small window shrinks the log rather than hiding this line.
-        ttk.Label(outer, text="Keep this window open while you play. Closing it stops price updates.",
-                  style="Muted.TLabel").pack(side="bottom", fill="x", pady=(8, 0))
-
-        log_frame = ttk.Frame(outer)
-        log_frame.pack(fill="both", expand=True)
-        self.log_text = tk.Text(log_frame, height=9, width=70, wrap="word", state="disabled", relief="solid",
-                                borderwidth=1, font=base, padx=6, pady=4)
-        scroll = ttk.Scrollbar(log_frame, command=self.log_text.yview)
+        # Activity log
+        log_card = self.card(outer)
+        log_card.pack(fill="both", expand=True, pady=(12, 0))
+        self.paint(tk.Label(log_card, text="ACTIVITY", font=self.fonts["label"], anchor="w", padx=18, pady=10),
+                   bg="card", fg="muted").pack(fill="x")
+        log_body = self.frame(log_card, "card", padx=12)
+        log_body.pack(fill="both", expand=True, pady=(0, 12))
+        self.log_text = self.paint(tk.Text(log_body, height=7, width=72, wrap="word", state="disabled",
+                                           relief="flat", bd=0, highlightthickness=0, font=self.fonts["mono"],
+                                           padx=8, pady=6),
+                                   bg="log_bg", fg="log_text", selectbackground="accent",
+                                   selectforeground="accent_text", insertbackground="text")
+        scroll = ttk.Scrollbar(log_body, command=self.log_text.yview, style="Log.Vertical.TScrollbar")
         self.log_text.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.log_text.pack(side="left", fill="both", expand=True)
 
+        self.apply_theme()
+        self.refresh()
+        root.deiconify()
+        set_windows_title_bar(root, self.dark)
         root.after(50, self.start)
         root.after(200, self.poll)
+        root.after(3000, self.watch_theme)
+
+    # ---- theme
+    def paint(self, widget, **options):
+        """Remembers which theme colors a widget uses, and applies them."""
+        self.painted.append((widget, options))
+        widget.configure(**{k: self.colors[v] for k, v in options.items()})
+        return widget
+
+    def frame(self, parent, bg: str, **kw):
+        return self.paint(tk.Frame(parent, bd=0, **kw), bg=bg)
+
+    def card(self, parent):
+        return self.paint(tk.Frame(parent, bd=0, highlightthickness=1), bg="card", highlightbackground="border",
+                          highlightcolor="border")
+
+    def load_logo(self):
+        # Images don't scale with the screen like text does, so pick the size that matches.
+        scale = self.root.winfo_fpixels("1i") / 96
+        size = 64 if scale >= 1.75 else 48 if scale >= 1.25 else 32
+        path = os.path.join(RESOURCE_DIR, "icons", f"header-{size}.png")
+        try:
+            return tk.PhotoImage(file=path) if os.path.exists(path) else None
+        except tk.TclError:
+            return None
+
+    def apply_theme(self) -> None:
+        c = self.colors
+        self.root.configure(bg=c["bg"])
+        for widget, options in self.painted:
+            widget.configure(**{k: c[v] for k, v in options.items()})
+        st = self.style
+        for name, bg, hover, fg in (("Accent.TButton", c["accent"], c["accent_hover"], c["accent_text"]),
+                                    ("Subtle.TButton", c["subtle"], c["subtle_hover"], c["text"])):
+            st.configure(name, background=bg, foreground=fg, bordercolor=bg, lightcolor=bg, darkcolor=bg,
+                         focuscolor=bg, font=self.fonts["bold" if name.startswith("Accent") else "body"],
+                         padding=(14, 6), relief="flat", borderwidth=0)
+            st.map(name, background=[("disabled", c["subtle"]), ("pressed", hover), ("active", hover)],
+                   foreground=[("disabled", c["muted"])],
+                   bordercolor=[("pressed", hover), ("active", hover)],
+                   lightcolor=[("pressed", hover), ("active", hover)],
+                   darkcolor=[("pressed", hover), ("active", hover)],
+                   focuscolor=[("active", hover)])
+        st.configure("Log.Vertical.TScrollbar", troughcolor=c["log_bg"], background=c["subtle"],
+                     bordercolor=c["log_bg"], lightcolor=c["subtle"], darkcolor=c["subtle"],
+                     arrowcolor=c["muted"], gripcount=0, arrowsize=12, relief="flat")
+        st.map("Log.Vertical.TScrollbar", background=[("active", c["subtle_hover"])])
+
+    def watch_theme(self) -> None:
+        dark = system_dark(self.root)
+        if dark != self.dark:
+            self.dark = dark
+            self.colors = THEMES["dark" if dark else "light"]
+            self.apply_theme()
+            self.refresh()
+            set_windows_title_bar(self.root, dark)
+            # Windows only redraws the title bar when the window changes; nudge it.
+            w, h = self.root.winfo_width(), self.root.winfo_height()
+            self.root.geometry(f"{w + 1}x{h}")
+            self.root.after(50, lambda: self.root.geometry(f"{w}x{h}"))
+        self.root.after(3000, self.watch_theme)
 
     # ---- worker
     def start(self) -> None:
@@ -1041,13 +1215,13 @@ class AppWindow:
         problem = leave_translocation()  # exits and reopens the app if it fixed things
         if problem:
             self.fail(problem)
-            self.choose_btn.configure(state="disabled")
+            self.row_buttons["wow"].state(["disabled"])
             return
         try:
             self.config = load_config()
         except FatalError as e:
             self.fail(str(e))
-            self.choose_btn.configure(state="disabled")
+            self.row_buttons["wow"].state(["disabled"])
             return
         wow = self.config.get("wow_dir") or detect_wow_dir()
         if not wow or not os.path.isdir(wow):
@@ -1058,7 +1232,7 @@ class AppWindow:
 
     def launch(self) -> None:
         self.info.pop("error", None)
-        self.choose_btn.configure(text="Change...")
+        self.needs_folder = False
         self.stop = threading.Event()
         self.companion = None
         config, stop = dict(self.config), self.stop
@@ -1075,6 +1249,7 @@ class AppWindow:
                 status("error", f"Unexpected error: {e}")
 
         threading.Thread(target=work, daemon=True, name="sync").start()
+        self.refresh()
 
     def fail(self, message: str) -> None:
         log(message)
@@ -1082,9 +1257,9 @@ class AppWindow:
         self.refresh()
 
     def need_folder(self, message: str) -> None:
-        log(message + " Click Choose... to pick your game folder.")
-        self.info["error"] = message + " Click Choose... and pick your World of Warcraft folder."
-        self.choose_btn.configure(text="Choose...")
+        log(message + " Click Choose WoW folder to pick your game folder.")
+        self.info["error"] = message + " Choose the folder World of Warcraft is installed in."
+        self.needs_folder = True
         self.refresh()
 
     # ---- buttons
@@ -1154,22 +1329,29 @@ class AppWindow:
         self.root.after(250, self.poll)
 
     def refresh(self) -> None:
-        i = self.info
+        i, c = self.info, self.colors
         if i.get("error"):
-            color, state = "#d13438", i["error"]
+            dot, headline, detail = c["bad"], "Needs your attention", i["error"]
         elif self.companion is None:
-            color, state = "#999999", "Starting..."
+            dot, headline, detail = c["idle"], "Starting...", "Getting things ready."
         elif i.get("offline"):
-            color, state = "#e8a317", "Can't reach the price server. Retrying every minute."
+            dot, headline, detail = (c["warn"], "Can't reach the price server",
+                                     "Retrying every minute. The prices you already have still work.")
         else:
             server = urllib.parse.urlsplit(i.get("server", "")).netloc or "the price server"
-            color, state = "#2e9e4f", f"Running. Connected to {server}."
-        self.dot.configure(fg=color)
-        self.vars["state"].set(state)
-        self.update_btn.configure(state="normal" if self.companion else "disabled")
+            dot, headline, detail = (c["ok"], "Running",
+                                     f"Connected to {server}. Keep this window open while you play.")
+        self.dot.itemconfigure(self.dot_shape, fill=dot)
+        self.headline.configure(text=headline)
+        self.detail.configure(text=detail)
+        if self.needs_folder:
+            self.primary_btn.pack(side="right", anchor="center", padx=(12, 0))
+        else:
+            self.primary_btn.pack_forget()
+        self.row_buttons["updates"].state(["!disabled"] if self.companion else ["disabled"])
 
         wow = (self.config or {}).get("wow_dir")
-        self.vars["wow"].set(os.path.normpath(wow) if wow else "Not set")
+        self.values["wow"].configure(text=os.path.normpath(wow) if wow else "Not set")
 
         prices = i.get("prices")
         if prices:
@@ -1181,21 +1363,25 @@ class AppWindow:
             text = f"Up to date. Checked {ago(i['checked_at'])}."
         else:
             text = "Not checked yet."
-        self.vars["prices"].set(text)
-        self.hint.configure(text="New prices downloaded: type /reload in game to load them."
-                            if prices and prices["at"] > self.started_at + 5 else "")
+        self.values["prices"].configure(text=text)
+        if prices and prices["at"] > self.started_at + 5:
+            if not self.hint.winfo_ismapped():
+                self.hint.pack(fill="x", pady=(12, 0), before=self.actions)
+        elif self.hint.winfo_ismapped():
+            self.hint.pack_forget()
 
         up = i.get("upload")
         if up and up.get("error"):
-            self.vars["scans"].set(f"Scan for {up['realm']} {up['error']} ({ago(up['at'])}). See the log below.")
+            text = f"Scan for {up['realm']} {up['error']} ({ago(up['at'])}). See Activity below."
         elif up:
             items = f"{up['items']:,} items" if isinstance(up.get("items"), int) else "done"
-            self.vars["scans"].set(f"Uploaded {up['realm']} ({items}) {ago(up['at'])}.")
+            text = f"Uploaded {up['realm']} ({items}) {ago(up['at'])}."
         else:
-            self.vars["scans"].set("None yet. In game, run a Full Scan at the Auction House, then click Upload.")
+            text = "None yet. In game, run a Full Scan at the Auction House, then click Upload."
+        self.values["scans"].configure(text=text)
 
         auto = (self.config or {}).get("auto_update", True) is not False
-        self.vars["updates"].set(i.get("update_note") or (
+        self.values["updates"].configure(text=i.get("update_note") or (
             "Automatic. The app updates itself and restarts." if auto else "Automatic updates are off."))
 
 
