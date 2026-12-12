@@ -40,7 +40,8 @@ APP_VERSION = "dev"  # replaced with the release tag by the build
 UPLOAD_RETRY_DELAY = 600  # seconds to wait after a failed or rate-limited upload
 UPDATE_CHECK_INTERVAL = 6 * 3600
 FROZEN = getattr(sys, "frozen", False)  # running as the built app (not from source)
-PLATFORM = {"win32": "windows", "darwin": "mac"}.get(sys.platform)
+# Which download this app updates from. The Intel Mac build reports x86_64 even under Rosetta.
+PLATFORM = {"win32": "windows", "darwin": "mac-intel" if platform.machine() == "x86_64" else "mac"}.get(sys.platform)
 EXE_NAME = "AuctionAvatar.exe" if sys.platform == "win32" else "AuctionAvatar"
 
 

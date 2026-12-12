@@ -304,11 +304,23 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg>
         </div>
         <div class="item-body">
-          <div class="item-title">Mac</div>
-          <div class="item-desc">Apple Silicon (M1 or newer).</div>
+          <div class="item-title">Mac with Apple Silicon</div>
+          <div class="item-desc">M1 or newer. Apple menu &gt; About This Mac shows “Chip: Apple M…”.</div>
         </div>
         <span class="item-meta" data-meta="AuctionAvatar-macOS-arm64.zip"></span>
         <a class="btn btn-ghost btn-sm" data-file="AuctionAvatar-macOS-arm64.zip" data-href="/download/mac" aria-disabled="true" href="#">Download</a>
+      </div>
+
+      <div class="item" data-row="mac-intel">
+        <div class="icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg>
+        </div>
+        <div class="item-body">
+          <div class="item-title">Mac with Intel</div>
+          <div class="item-desc">Older Macs. About This Mac shows “Processor: … Intel …”.</div>
+        </div>
+        <span class="item-meta" data-meta="AuctionAvatar-macOS-x86_64.zip"></span>
+        <a class="btn btn-ghost btn-sm" data-file="AuctionAvatar-macOS-x86_64.zip" data-href="/download/mac-intel" aria-disabled="true" href="#">Download</a>
       </div>
     </div>
     <p class="fine">Only want the addon, without the app? <a data-file="AuctionAvatar-addon.zip" aria-disabled="true" href="#">Download the addon on its own</a>. It won't get price updates from other players.</p>
@@ -424,6 +436,14 @@ xattr -dr com.apple.quarantine .
   // Highlight the visitor's platform
   const mine = isMac ? "mac" : isWin ? "win" : null;
   if (mine) document.querySelector(`[data-row="${mine}"]`).classList.add("suggested");
+  // Browsers on Mac don't say which processor it has, except Chrome and Edge; switch if they say Intel.
+  if (isMac && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(["architecture"]).then(({ architecture }) => {
+      if (architecture !== "x86") return;
+      document.querySelector('[data-row="mac"]').classList.remove("suggested");
+      document.querySelector('[data-row="mac-intel"]').classList.add("suggested");
+    }).catch(() => {});
+  }
 
   function formatSize(bytes) {
     return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";

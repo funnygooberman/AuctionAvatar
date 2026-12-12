@@ -27,6 +27,7 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
 import threading
 import time
 import zipfile
@@ -74,7 +75,8 @@ RULESET_RE = re.compile(r"^(US|EU|KR|TW|CN) (PvE|PvP|RP|RPPvP|Hardcore)-(Allianc
 
 BUNDLES = {
     "windows": "AuctionAvatar-Windows.zip",
-    "mac": "AuctionAvatar-macOS-arm64.zip",
+    "mac": "AuctionAvatar-macOS-arm64.zip",          # Apple Silicon
+    "mac-intel": "AuctionAvatar-macOS-x86_64.zip",
 }
 
 app = FastAPI(title="Auction Avatar")
@@ -285,7 +287,10 @@ def download_bundle(platform: str, request: Request, update: int = 0):
                 zout.writestr(info, zin.read(info))  # keeps permissions (macOS executable bit)
             cfg = zipfile.ZipInfo(f"{root}/config.json", date_time=time.localtime()[:6])
             cfg.compress_type = zipfile.ZIP_DEFLATED
-            cfg.external_attr = 0o644 << 16
+            # A regular file with rw-r--r--, written as Unix like the rest of the zip. Without the
+            # file-type bits (S_IFREG), macOS's Archive Utility can refuse to unzip it.
+            cfg.create_system = 3
+            cfg.external_attr = (stat.S_IFREG | 0o644) << 16
             zout.writestr(cfg, config_bytes)
         _bundle_cache[platform] = (cache_key, buf.getvalue())
         cached = _bundle_cache[platform]
@@ -673,7 +678,8 @@ def admin_summary(days: int = 30):
             d = utc_day(ts)
             if d in daily: daily[d]["scans"] += 1
         for d, platform, n in q("SELECT day, platform, count FROM downloads WHERE day >= ?", first_day):
-            if d in daily and platform in ("windows", "mac"): daily[d][platform] += n
+            if d in daily and platform in BUNDLES:
+                daily[d]["mac" if platform.startswith("mac") else platform] += n  # both Mac builds count as Mac
 
         breakdown = lambda col: [
             {"label": label or "Unknown", "count": n}

@@ -16,7 +16,7 @@ uses a small companion program that runs next to the game and moves data through
 | Folder | What it is |
 |---|---|
 | `addon/AuctionAvatar/` | The WoW addon |
-| `companion/` | Companion app (Python, standard library only). Every user runs it. Built for Windows and Apple Silicon Macs. |
+| `companion/` | Companion app (Python, standard library only). Every user runs it. Built for Windows and Macs (Apple Silicon and Intel). |
 | `server/` | API server and website (FastAPI + SQLite) plus Docker/Caddy files for DigitalOcean |
 | `.github/workflows/` | Builds the downloads and publishes them as a GitHub Release |
 
@@ -108,7 +108,7 @@ so you don't need a Mac to build the Mac app.
    git tag v0.2.0
    git push origin v0.2.0
    ```
-   GitHub builds `AuctionAvatar-Windows.zip`, `AuctionAvatar-macOS-arm64.zip` (Apple Silicon), and
+   GitHub builds `AuctionAvatar-Windows.zip`, `AuctionAvatar-macOS-arm64.zip` (Apple Silicon), `AuctionAvatar-macOS-x86_64.zip` (Intel), and
    an addon-only zip, in about 5 minutes (see the repo's **Actions** tab). It then publishes them as
    a **Release**.
 2. On the droplet, copy them onto the website:

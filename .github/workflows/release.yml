@@ -55,9 +55,15 @@ jobs:
           name: windows
           path: AuctionAvatar-Windows.zip
 
-  macos-arm64:
-    # macos-latest runners are Apple Silicon (arm64).
-    runs-on: macos-latest
+  macos:
+    strategy:
+      matrix:
+        include:
+          - arch: arm64            # Apple Silicon; macos-latest runners are arm64
+            runner: macos-latest
+          - arch: x86_64           # Intel Macs
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Stamp version
@@ -70,27 +76,27 @@ jobs:
           python-version: "3.12"
       - run: pip install pyinstaller certifi
       # certifi: the bundled Python has no access to macOS's trusted certificates without it
-      - run: pyinstaller --onefile --target-arch arm64 --collect-data certifi --name AuctionAvatar companion/auction_avatar.py
+      - run: pyinstaller --onefile --target-arch ${{ matrix.arch }} --collect-data certifi --name AuctionAvatar companion/auction_avatar.py
       - name: Check HTTPS works in the packaged app
         run: |
           ./dist/AuctionAvatar --check-https | tee /dev/stderr | grep -q "certificates: certifi"
       - name: Check architecture
-        run: file dist/AuctionAvatar | grep arm64
+        run: file dist/AuctionAvatar | grep ${{ matrix.arch }}
       - name: Zip
         run: |
           mkdir -p pkg/AuctionAvatar/addon
           cp dist/AuctionAvatar companion/README.txt pkg/AuctionAvatar/
           cp -R addon/AuctionAvatar pkg/AuctionAvatar/addon/
           chmod +x pkg/AuctionAvatar/AuctionAvatar
-          cd pkg && zip -r -X ../AuctionAvatar-macOS-arm64.zip AuctionAvatar
+          cd pkg && zip -r -X ../AuctionAvatar-macOS-${{ matrix.arch }}.zip AuctionAvatar
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-arm64
-          path: AuctionAvatar-macOS-arm64.zip
+          name: macos-${{ matrix.arch }}
+          path: AuctionAvatar-macOS-${{ matrix.arch }}.zip
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [addon, windows, macos-arm64]
+    needs: [addon, windows, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
