@@ -1,6 +1,9 @@
 # Public site: website, downloads and the API. The dashboard isn't reachable here.
 {$DOMAIN} {
 	encode gzip
+	request_body {
+		max_size 32MB
+	}
 	respond /admin* 404
 	reverse_proxy api:8000
 }
@@ -10,6 +13,9 @@
 # paths they use stay proxied. Everything else, like the website, redirects to DOMAIN.
 {$OLD_DOMAINS:old.localhost} {
 	encode gzip
+	request_body {
+		max_size 32MB
+	}
 	@companion path /api/* /download/* /config.json /health
 	handle @companion {
 		reverse_proxy api:8000

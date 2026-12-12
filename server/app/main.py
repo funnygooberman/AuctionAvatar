@@ -14,7 +14,8 @@ GET  /admin/             usage dashboard (HTTP Basic auth, ADMIN_PASSWORD)
 GET  /admin/api/summary  dashboard data
 GET  /health
 
-Each new full scan replaces its ruleset's prices: items it didn't see are removed.
+Each new full scan replaces its ruleset's prices: items it didn't see are removed. A public-key
+scan with far fewer items than the ruleset has only updates its own items (MIN_FULL_SCAN_SHARE).
 Every hour, prices not seen in a scan for MAX_AGE_DAYS are deleted (rulesets nobody scans anymore).
 """
 
@@ -37,7 +38,8 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 
 DB_PATH = os.environ.get("DB_PATH", "prices.db")
 # Private keys (yours): no rate limit. Never shipped to players.
@@ -59,8 +61,16 @@ MAX_ITEM_ID = 10_000_000
 MAX_PRICE = 100_000_000_000   # 10 million gold, in copper
 MAX_QUANTITY = 10_000_000
 MAX_SCAN_AGE = 2 * 86400      # reject scans older than 2 days
+MAX_CLOCK_AHEAD = 600         # allow players' PC clocks to run up to 10 minutes fast
+MAX_UPLOAD_BYTES = 32_000_000 # whole request body; Caddy enforces the same limit
+# A scan with fewer than this share of a ruleset's current items doesn't remove the rest
+# (stops one bogus upload from wiping real prices). Trusted keys aren't limited.
+MIN_FULL_SCAN_SHARE = 0.3
+MIN_ITEMS_FOR_SHARE_CHECK = 100
 CLEANUP_INTERVAL = 3600       # how often prices not seen in MAX_AGE_DAYS are deleted
 INSTALL_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+# What the addon's ns.RulesetKey() can produce: "<region> <ruleset>-<faction>", e.g. "US PvP-Horde".
+RULESET_RE = re.compile(r"^(US|EU|KR|TW|CN) (PvE|PvP|RP|RPPvP|Hardcore)-(Alliance|Horde|Neutral)$")
 
 BUNDLES = {
     "windows": "AuctionAvatar-Windows.zip",
@@ -312,8 +322,9 @@ def list_downloads():
 
 
 @app.post("/api/scans")
-def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(default=""),
-                x_install_id: str = Header(default="")):
+async def upload_scan(request: Request, x_api_key: str = Header(default=""),
+                      x_install_id: str = Header(default="")):
+    # The key is checked before the body is read, so requests without one cost almost nothing.
     trusted = bool(x_api_key) and x_api_key in UPLOAD_KEYS
     public = bool(PUBLIC_UPLOAD_KEY) and x_api_key == PUBLIC_UPLOAD_KEY
     if not (trusted or public):
@@ -323,13 +334,30 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
     if not trusted:
         check_rate_limit(ip)
 
-    if any(ord(c) < 32 for c in scan.realm_key):
-        raise HTTPException(status_code=400, detail="Invalid realm name")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Upload too large")
+    try:
+        scan = ScanUpload.model_validate_json(bytes(body))
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=e.errors(include_url=False, include_context=False, include_input=False))
+    # The database work blocks, so it runs on a worker thread like the other endpoints.
+    return await run_in_threadpool(store_scan, scan, ip, trusted, x_install_id)
+
+
+def store_scan(scan: ScanUpload, ip: str, trusted: bool, x_install_id: str) -> dict:
+    if not RULESET_RE.match(scan.realm_key):
+        raise HTTPException(status_code=400, detail="Unknown ruleset")
     now = int(time.time())
-    if scan.scanned_at > now + 3600:
+    if scan.scanned_at > now + MAX_CLOCK_AHEAD:
         raise HTTPException(status_code=400, detail="scanned_at is in the future; check your PC clock")
     if scan.scanned_at < now - MAX_SCAN_AGE:
         raise HTTPException(status_code=400, detail="Scan is too old")
+    # Never let a scan count as newer than the moment it arrived; otherwise a future-dated
+    # scan would stop real scans from replacing its prices.
+    scanned_at = min(scan.scanned_at, now)
 
     rows = []
     for m in ENTRY_RE.finditer(scan.data):
@@ -360,7 +388,14 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
         # that arrives late is recorded but doesn't touch prices (it would bring back sold items).
         newest = conn.execute("SELECT MAX(scanned_at) FROM scans WHERE realm_key = ?",
                               (scan.realm_key,)).fetchone()[0]
-        current = newest is None or scan.scanned_at >= newest
+        current = newest is None or scanned_at >= newest
+        full = True
+        if current and not trusted:
+            existing = conn.execute("SELECT COUNT(*) FROM prices WHERE realm_key = ?",
+                                    (scan.realm_key,)).fetchone()[0]
+            distinct = len({r[1] for r in rows})
+            if existing >= MIN_ITEMS_FOR_SHARE_CHECK and distinct < existing * MIN_FULL_SCAN_SHARE:
+                full = False  # far smaller than what's there: update its items, remove nothing
         if current:
             conn.executemany(
                 """
@@ -376,6 +411,7 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
                 """,
                 rows,
             )
+        if current and full:
             conn.execute("CREATE TEMP TABLE IF NOT EXISTS scan_items (item_id INTEGER PRIMARY KEY)")
             conn.execute("DELETE FROM scan_items")
             conn.executemany("INSERT OR IGNORE INTO scan_items VALUES (?)", [(r[1],) for r in rows])
@@ -393,11 +429,11 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
         version = conn.execute(
             "INSERT INTO scans (realm_key, scanned_at, item_count, uploaded_at, uploader, install_id) "
             "VALUES (?, ?, ?, ?, ?, ?)",
-            (scan.realm_key, scan.scanned_at, len(rows), now, uploader, install_id),
+            (scan.realm_key, scanned_at, len(rows), now, uploader, install_id),
         ).lastrowid
     # Rebuild the price list in the background, so it's ready before players' apps ask for it.
     threading.Thread(target=refresh_prices, args=(version,), daemon=True).start()
-    return {"ok": True, "items": len(rows), "removed": removed, "current": current}
+    return {"ok": True, "items": len(rows), "removed": removed, "current": current, "full": full}
 
 
 def cleanup_old_prices() -> int:
@@ -551,7 +587,7 @@ def ping(report: Ping, request: Request):
     iph = ip_hash(client_ip(request))
     version = clean_text(report.version, 40)
     os_name = clean_text(report.os, 80)
-    realms = [r for r in (clean_text(x, 120) for x in report.realms) if len(r) >= 3][:20]
+    realms = [r for r in report.realms if RULESET_RE.match(r)][:20]
 
     with _write_lock, closing(connect()) as conn, conn:
         known = conn.execute("SELECT 1 FROM installs WHERE install_id = ?", (report.install_id,)).fetchone()
