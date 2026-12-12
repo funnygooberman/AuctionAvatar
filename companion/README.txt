@@ -35,6 +35,10 @@ Usage data
   It never sends character names, account names, or your IP address, though a scrambled
   version of your IP is kept to stop spam. Closing the app stops it.
 
+Source code
+  The app isn't code-signed, so Windows and macOS warn about it. All of its code is
+  public, so you can check what it does: https://github.com/funnygooberman/AuctionAvatar
+
 If the app can't find your WoW folder, open config.json in a text editor and set
 "wow_dir" to your game folder, e.g.
   "C:\\Program Files (x86)\\World of Warcraft\\_forever_"

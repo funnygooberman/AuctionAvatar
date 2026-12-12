@@ -68,8 +68,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pyinstaller
-      - run: pyinstaller --onefile --target-arch arm64 --name AuctionAvatar companion/auction_avatar.py
+      - run: pip install pyinstaller certifi
+      # certifi: the bundled Python has no access to macOS's trusted certificates without it
+      - run: pyinstaller --onefile --target-arch arm64 --collect-data certifi --name AuctionAvatar companion/auction_avatar.py
+      - name: Check HTTPS works in the packaged app
+        run: |
+          ./dist/AuctionAvatar --check-https | tee /dev/stderr | grep -q "certificates: certifi"
       - name: Check architecture
         run: file dist/AuctionAvatar | grep arm64
       - name: Zip

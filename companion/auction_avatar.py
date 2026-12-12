@@ -11,7 +11,7 @@ WoW addons can't use the internet, so this runs alongside the game and:
   * Updates itself: checks the server for a newer release at startup and every few hours, and
     if there is one, replaces this app and the bundled addon, then restarts.
 
-Standard library only. Run:  python auction_avatar.py   (config.json next to this file)
+Standard library only (the Mac build also bundles certifi for HTTPS certificates). Run:  python auction_avatar.py   (config.json next to this file)
 """
 
 import glob
@@ -21,6 +21,7 @@ import os
 import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import time
@@ -40,6 +41,24 @@ UPDATE_CHECK_INTERVAL = 6 * 3600
 FROZEN = getattr(sys, "frozen", False)  # running as the built app (not from source)
 PLATFORM = {"win32": "windows", "darwin": "mac"}.get(sys.platform)
 EXE_NAME = "AuctionAvatar.exe" if sys.platform == "win32" else "AuctionAvatar"
+
+
+def make_ssl_context():
+    """Certificates for HTTPS. The Mac app's bundled Python can't find the system's trusted
+    certificates (CERTIFICATE_VERIFY_FAILED), so outside Windows use the certifi bundle that the
+    build includes, or macOS's own /etc/ssl/cert.pem. Windows uses its certificate store."""
+    if sys.platform != "win32":
+        try:
+            import certifi  # bundled into the Mac build
+            return ssl.create_default_context(cafile=certifi.where()), "certifi"
+        except Exception:
+            pass
+        if os.path.exists("/etc/ssl/cert.pem"):
+            return ssl.create_default_context(cafile="/etc/ssl/cert.pem"), "/etc/ssl/cert.pem"
+    return ssl.create_default_context(), "system"
+
+
+SSL_CONTEXT, SSL_SOURCE = make_ssl_context()
 
 
 def log(msg: str) -> None:
@@ -278,7 +297,7 @@ def http_json(url: str, payload=None, api_key: str = "", timeout: int = 60, extr
     if api_key:
         headers["X-Api-Key"] = api_key
     req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=SSL_CONTEXT) as resp:
         body = resp.read()
         if resp.headers.get("Content-Encoding") == "gzip":
             body = gzip.decompress(body)
@@ -329,7 +348,7 @@ def check_for_update(server: str) -> None:
     try:
         req = urllib.request.Request(f"{server}/download/{PLATFORM}?update=1",
                                      headers={"User-Agent": f"AuctionAvatar-Companion/{APP_VERSION}"})
-        with urllib.request.urlopen(req, timeout=300) as resp, open(zip_path, "wb") as f:
+        with urllib.request.urlopen(req, timeout=300, context=SSL_CONTEXT) as resp, open(zip_path, "wb") as f:
             shutil.copyfileobj(resp, f)
         if os.path.isdir(work):
             shutil.rmtree(work)
@@ -548,6 +567,10 @@ class Companion:
 
 
 def main() -> None:
+    if "--check-https" in sys.argv:  # used by the build to make sure HTTPS works in the packaged app
+        with urllib.request.urlopen("https://github.com", timeout=30, context=SSL_CONTEXT) as resp:
+            print(f"HTTPS OK ({resp.status}), certificates: {SSL_SOURCE}")
+        return
     if not os.path.exists(CONFIG_PATH):
         raise SystemExit(f"Missing {CONFIG_PATH}.\n"
                          f"Download Auction Avatar again from the website; the download includes it.")
