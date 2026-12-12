@@ -12,6 +12,7 @@ local ahOpen = false
 local scanning = false    -- waiting for or reading scan results
 local processing = false  -- reading results
 local generation = 0      -- bumped to abort an in-progress scan
+local house               -- which Auction House is open: "Alliance", "Horde" or "Neutral"
 local page                -- the frame shown when our tab is selected
 local ownTab              -- our tab button, when we made it ourselves (not through LibAHTab)
 
@@ -48,9 +49,36 @@ end
 -- Uploading. WoW only writes addon data to disk on a UI reload or logout. The Upload
 -- button reloads the UI; the companion app then sees the saved scan and uploads it.
 
+-- WoW Forever has an Alliance and a Horde Auction House on each ruleset, plus the neutral
+-- (cross-faction) one. The auctioneer's faction tells them apart: faction houses have
+-- Alliance or Horde auctioneers, the neutral house doesn't.
+local function DetectHouse()
+  if UnitExists("npc") then
+    local faction = UnitFactionGroup("npc")
+    if faction == "Alliance" or faction == "Horde" then return faction end
+    return "Neutral"
+  end
+  return UnitFactionGroup("player") or "Neutral"
+end
+
+function ns.CurrentHouse()
+  return ahOpen and house or nil
+end
+
+-- Where scans of the open Auction House are saved and shared, e.g. "US PvE-Neutral".
+local function HouseKey()
+  return ns.RulesetName() .. "-" .. (house or UnitFactionGroup("player") or "Neutral")
+end
+
+local function HasPendingScan()
+  for _, scan in pairs(AuctionAvatarDB.scans) do
+    if scan.pending then return true end
+  end
+  return false
+end
+
 function ns.UploadNow()
-  local mine = AuctionAvatarDB.scans[ns.RulesetKey()]
-  if not (mine and mine.pending) then
+  if not HasPendingScan() then
     ns.Print("Nothing new to upload. Run a Full Scan first.")
     return
   end
@@ -89,13 +117,21 @@ local function FinishScan(results, names)
     local low, qty, median, high = Summarize(listings)
     count = count + 1
     parts[count] = itemID .. ":" .. low .. ":" .. qty .. ":" .. now .. ":" .. median .. ":" .. high
-    ns.prices[itemID] = { low, qty, now, median, high }
   end
-  ns.newestScan = now
 
-  AuctionAvatarDB.scans[ns.RulesetKey()] = {
+  -- Tooltips only use your own faction's Auction House. A neutral scan is only shared.
+  local mineForTooltips = (house == UnitFactionGroup("player"))
+  if mineForTooltips then
+    for itemID, listings in pairs(results) do
+      local low, qty, median, high = Summarize(listings)
+      ns.prices[itemID] = { low, qty, now, median, high }
+    end
+    ns.newestScan = now
+  end
+
+  AuctionAvatarDB.scans[HouseKey()] = {
     ruleset = ns.RulesetName(),
-    faction = UnitFactionGroup("player"),
+    faction = house,
     scannedAt = now,
     data = table.concat(parts, ";"),
     names = (function()
@@ -110,8 +146,13 @@ local function FinishScan(results, names)
 
   scanning, processing = false, false
   SetProgress(nil)
-  SetStatus(("Scanned %d items. Click Upload to share them (the UI reloads for a moment)."):format(count))
-  ns.Print(("Scan complete: %d items. Click Upload on the Auction Avatar tab, or type /aav upload."):format(count))
+  if mineForTooltips then
+    SetStatus(("Scanned %d items. Click Upload to share them (the UI reloads for a moment)."):format(count))
+    ns.Print(("Scan complete: %d items. Click Upload on the Auction Avatar tab, or type /aav upload."):format(count))
+  else
+    SetStatus(("Scanned %d items from the %s Auction House. Click Upload to share them on the website. They don't change your tooltips."):format(count, house))
+    ns.Print(("Scan complete: %d items from the %s Auction House. Click Upload to share them on the website; your tooltips keep using %s prices."):format(count, house, UnitFactionGroup("player") or "your faction's"))
+  end
   ns.UpdatePage()
 end
 
@@ -200,9 +241,10 @@ end
 
 function ns.UpdatePage()
   if not page then return end
-  local mine = AuctionAvatarDB.scans[ns.RulesetKey()]
+  local mine = AuctionAvatarDB.scans[HouseKey()]
+  local myFaction = UnitFactionGroup("player") or ""
 
-  page.heading:SetText(("%s, %s"):format(ns.RulesetName(), UnitFactionGroup("player") or ""))
+  page.heading:SetText(("%s · %s Auction House"):format(ns.RulesetName(), house or myFaction))
 
   if mine and mine.data and mine.data ~= "" then
     local _, separators = mine.data:gsub(";", "")
@@ -212,9 +254,13 @@ function ns.UpdatePage()
     page.last:SetText("You haven't scanned this Auction House yet.")
   end
 
-  -- The newest scan anyone on this ruleset has shared, so players can see when it's worth scanning again.
-  page.loaded:SetText(("Prices loaded: %d items. Newest scan on your ruleset: %s."):format(
-    CountPrices(), ns.newestScan and (ns.FormatAge(ns.newestScan) .. " ago") or "none yet (is the app running?)"))
+  if house and house ~= myFaction then
+    page.loaded:SetText(("Scans here go to the website under %s. Your tooltips use %s prices."):format(HouseKey(), myFaction))
+  else
+    -- The newest scan anyone on this ruleset has shared, so players can see when it's worth scanning again.
+    page.loaded:SetText(("Prices loaded: %d items. Newest scan on your ruleset: %s."):format(
+      CountPrices(), ns.newestScan and (ns.FormatAge(ns.newestScan) .. " ago") or "none yet (is the app running?)"))
+  end
 
   local wait = CooldownLeft()
   if scanning then
@@ -228,7 +274,7 @@ function ns.UpdatePage()
     page.scan:SetText("Full Scan")
   end
 
-  if mine and mine.pending and not scanning then
+  if HasPendingScan() and not scanning then
     page.upload:Enable()
   else
     page.upload:Disable()
@@ -374,6 +420,7 @@ events:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 events:SetScript("OnEvent", function(_, event, paneType)
   if event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" and paneType == Enum.PlayerInteractionType.Auctioneer then
     ahOpen = true
+    house = DetectHouse()
     CreateTab()
     ns.UpdatePage()
   elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" and paneType == Enum.PlayerInteractionType.Auctioneer then

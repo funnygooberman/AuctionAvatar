@@ -7,7 +7,7 @@ ns.prices = {}
 ns.newestScan = nil
 
 local DEFAULTS = {
-  scans = {},       -- [rulesetKey] = { ruleset, faction, scannedAt, data = "id:price:qty:ts;...", pending }
+  scans = {},       -- [houseKey] = { ruleset, faction, scannedAt, data, names, pending }; houseKey like "US PvE-Neutral"
   seen = {},        -- [rulesetKey] = last login time; the companion reports these for usage stats
   lastNewest = {},  -- [rulesetKey] = newest scan time we've already told the player about
   lastNudge = {},   -- [rulesetKey] = when we last suggested a Full Scan (at most once an hour)
@@ -123,7 +123,7 @@ local NUDGE_EVERY = 3600      -- don't repeat that nudge on every /reload
 -- One chat line after login or /reload: new prices, old prices, or a scan that's on its way up.
 local function LoginMessage(key, justUploaded)
   if justUploaded then
-    ns.Print("Your scan is saved. The app uploads it in a few seconds, so everyone on " .. key .. " gets it.")
+    ns.Print("Your scan is saved. The app uploads it in a few seconds, so everyone on " .. justUploaded .. " gets it.")
   elseif not ns.newestScan then
     ns.Print("No prices yet for " .. key .. ". Keep the Auction Avatar app running, or open the Auction House and click Full Scan on the Auction Avatar tab.")
   elseif ns.newestScan > (AuctionAvatarDB.lastNewest[key] or 0) and time() - ns.newestScan < STALE_AFTER then
@@ -150,10 +150,14 @@ loader:SetScript("OnEvent", function()
   end
   local key = ns.RulesetKey()
   AuctionAvatarDB.seen[key] = time()
-  -- A scan made before this reload/login has now been written to disk for the app.
-  local mine = AuctionAvatarDB.scans[key]
-  local justUploaded = mine and mine.pending
-  if mine then mine.pending = nil end
+  -- Scans made before this reload/login have now been written to disk for the app.
+  local justUploaded
+  for houseKey, scan in pairs(AuctionAvatarDB.scans) do
+    if scan.pending then
+      justUploaded = justUploaded and (justUploaded .. " and " .. houseKey) or houseKey
+      scan.pending = nil
+    end
+  end
   LoadPrices()
   if AuctionAvatarDB.settings.loginMessage ~= false then
     -- Wait a few seconds so the line isn't buried in the login messages.
@@ -178,6 +182,9 @@ SlashCmdList.AUCTIONAVATAR = function(msg)
     ns.Print(("Ruleset: %s | %d items with prices"):format(key, CountPrices()))
     ns.Print("Newest scan on your ruleset: " .. (ns.newestScan and (ns.FormatAge(ns.newestScan) .. " ago") or "none yet (is the companion app running?)"))
     ns.Print("Your last scan: " .. (mine and (ns.FormatAge(mine.scannedAt) .. " ago") or "never"))
+    if ns.CurrentHouse() then
+      ns.Print("Auction House open: " .. ns.CurrentHouse() .. (ns.CurrentHouse() ~= UnitFactionGroup("player") and " (scans go to the website only)" or ""))
+    end
   else
     ns.Print("/aav status - show data status")
     ns.Print("/aav scan - full AH scan (AH must be open)")

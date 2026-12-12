@@ -47,8 +47,11 @@ In game:
   scan within about 3 seconds and uploads it. Logging out works too.
 - WoW Forever has no realms. Everyone on the same ruleset (PvE, PvP, RP, RPPvP or Hardcore),
   faction and region shares one Auction House, so prices are kept per ruleset and faction, for
-  example `US PvE-Horde`. Scans made at the neutral Blackwater Auction House are filed under
-  your own faction.
+  example `US PvE-Horde`.
+- Each ruleset also has a neutral (cross-faction) Auction House. The addon tells which house is
+  open from the auctioneer's faction (Alliance or Horde auctioneers mean a faction house,
+  anything else the neutral one) and shows it on the tab. Neutral scans are saved and shared as
+  `US PvE-Neutral`: they go to the website, but tooltips only ever use your own faction's prices.
 - After login or `/reload`, one chat line says whether new prices were loaded, or that prices on
   your ruleset are more than 3 hours old and a Full Scan would help (at most once an hour). It
   stays quiet when nothing changed. `/aav messages` turns it off or on.
