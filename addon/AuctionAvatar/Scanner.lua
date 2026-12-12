@@ -4,6 +4,8 @@ local ADDON, ns = ...
 -- Built for WoW Forever, which uses the modern Auction House (AuctionHouseFrame, C_AuctionHouse).
 
 local CHUNK_SIZE = 1000
+local NAME_BATCH = 200          -- item-data requests sent per frame
+local NAME_WAIT = 10            -- seconds to wait for missing item names
 local SCAN_COOLDOWN = 15 * 60   -- Blizzard allows one full scan (ReplicateItems) about every 15 minutes
 local TAB_ID = "AuctionAvatar"
 local TAB_TEXT = "Auction Avatar"
@@ -156,6 +158,89 @@ local function FinishScan(results, names)
   ns.UpdatePage()
 end
 
+-- The scan only gives names for items the client already has cached. Ask the game
+-- to load the rest (like Auctionator does), then save once they arrive or time runs out.
+local nameWaiter -- called with the itemID from ITEM_DATA_LOAD_RESULT while names load
+
+local function CachedName(itemID)
+  local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if not getInfo then return nil end
+  local name, _, quality = getInfo(itemID)
+  if type(name) == "string" and name ~= "" then return name, quality end
+end
+
+local function LoadMissingNames(results, names, myGen, done)
+  local missing, left = {}, {}
+  for itemID in pairs(results) do
+    if not names[itemID] then
+      local name, quality = CachedName(itemID)
+      if name then
+        names[itemID] = { name, quality or 1 }
+      else
+        missing[#missing + 1] = itemID
+        left[itemID] = true
+      end
+    end
+  end
+  local total, remaining = #missing, #missing
+  if total == 0 or not (C_Item and C_Item.RequestLoadItemDataByID) then
+    done()
+    return
+  end
+
+  local finished = false
+  local function Resolve(itemID)
+    if not left[itemID] then return end
+    local name, quality = CachedName(itemID)
+    if name then
+      names[itemID] = { name, quality or 1 }
+      left[itemID] = nil
+      remaining = remaining - 1
+    end
+  end
+  local function Finish()
+    if finished then return end
+    finished = true
+    nameWaiter = nil
+    if myGen ~= generation then return end -- aborted (AH closed)
+    done()
+  end
+
+  nameWaiter = function(itemID)
+    if myGen ~= generation then return Finish() end
+    Resolve(itemID)
+    if remaining == 0 then Finish() end
+  end
+
+  -- Send requests in batches so the game doesn't stall.
+  local sent = 0
+  local function sendBatch()
+    if finished or myGen ~= generation then return end
+    for n = sent + 1, math.min(sent + NAME_BATCH, total) do
+      C_Item.RequestLoadItemDataByID(missing[n])
+    end
+    sent = math.min(sent + NAME_BATCH, total)
+    if sent < total then C_Timer.After(0, sendBatch) end
+  end
+  sendBatch()
+
+  -- Check every half second (in case an event is missed) until done or out of time.
+  local started = time()
+  local function poll()
+    if finished then return end
+    if myGen ~= generation then return Finish() end
+    for itemID in pairs(left) do Resolve(itemID) end
+    SetStatus(("Loading item names: %d / %d"):format(total - remaining, total))
+    SetProgress(total - remaining, total)
+    if remaining == 0 or time() - started >= NAME_WAIT then
+      Finish()
+    else
+      C_Timer.After(0.5, poll)
+    end
+  end
+  poll()
+end
+
 local function ReadResults()
   local myGen = generation
   local total = C_AuctionHouse.GetNumReplicateItems() or 0
@@ -188,7 +273,7 @@ local function ReadResults()
       SetProgress(i, total)
       C_Timer.After(0, step)
     else
-      FinishScan(results, names)
+      LoadMissingNames(results, names, myGen, function() FinishScan(results, names) end)
     end
   end
 
@@ -416,8 +501,13 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
 events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
 events:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+events:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 
 events:SetScript("OnEvent", function(_, event, paneType)
+  if event == "ITEM_DATA_LOAD_RESULT" then
+    if nameWaiter then nameWaiter(paneType) end -- first argument is the itemID here
+    return
+  end
   if event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" and paneType == Enum.PlayerInteractionType.Auctioneer then
     ahOpen = true
     house = DetectHouse()

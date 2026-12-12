@@ -87,7 +87,8 @@ The **Prices** page (`/prices`) lets anyone search a ruleset's items by name or 
 by lowest, median or highest price, quantity listed, or scan time. A status bar shows when the
 newest scan on that ruleset was made; the home page shows the newest scan on any ruleset. Item
 names and quality come from players' scans (apps from v1.0.3 on send them), so items from older
-scans show only their ID until someone scans again.
+scans show only their ID until someone scans again. After reading a scan, the addon asks the game
+to load any item names it doesn't have yet and waits up to 10 seconds for them before saving.
 
 ### Publishing a new version for download
 
