@@ -5,6 +5,20 @@
 	reverse_proxy api:8000
 }
 
+# Old domain(s), kept for backwards compatibility. Companion apps that were downloaded
+# from here have this address saved in their config.json (updates never change it), so the
+# paths they use stay proxied. Everything else, like the website, redirects to DOMAIN.
+{$OLD_DOMAINS:old.localhost} {
+	encode gzip
+	@companion path /api/* /download/* /config.json /health
+	handle @companion {
+		reverse_proxy api:8000
+	}
+	handle {
+		redir https://{$DOMAIN}{uri} 308
+	}
+}
+
 # Dashboard: its own domain. Everything is mapped onto the app's /admin/ pages,
 # which also require the dashboard password.
 {$ADMIN_DOMAIN:admin.localhost} {

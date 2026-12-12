@@ -75,6 +75,11 @@ In game:
    ```
 4. Check it: open `https://prices.yourdomain.com`. You should see the website.
 
+To move to a new domain, point it at the droplet, then in `.env` set `DOMAIN` to the new one,
+`PUBLIC_URL` to `https://<new domain>`, and `OLD_DOMAINS` to the old one. Companion apps that
+are already installed keep using the old domain, which still serves them. Browsers visiting
+the old domain are redirected to the new one.
+
 The database is stored in `server/data/prices.db` on the droplet. Back it up if you care about it.
 
 ### The website

@@ -30,6 +30,7 @@ services:
     environment:
       DOMAIN: ${DOMAIN}
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin.localhost}
+      OLD_DOMAINS: ${OLD_DOMAINS:-old.localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
