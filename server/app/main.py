@@ -13,6 +13,7 @@ GET  /admin/api/summary  dashboard data
 GET  /health
 """
 
+import gzip
 import hashlib
 import io
 import json
@@ -65,7 +66,8 @@ app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.mount("/downloads", StaticFiles(directory=DOWNLOADS_DIR, check_dir=False), name="downloads")
 
 _write_lock = threading.Lock()
-_cache: dict = {"version": None, "payload": None}
+_cache: dict = {}            # the built price list: version, body, gzip
+_build_lock = threading.Lock()
 _bundle_cache: dict = {}
 _upload_times: dict[str, deque] = {}
 _rate_lock = threading.Lock()
@@ -321,43 +323,70 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
             """,
             rows,
         )
-        conn.execute(
+        version = conn.execute(
             "INSERT INTO scans (realm_key, scanned_at, item_count, uploaded_at, uploader, install_id) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (scan.realm_key, scan.scanned_at, len(rows), now, uploader, install_id),
-        )
-    _cache["version"] = None
+        ).lastrowid
+    # Rebuild the price list in the background, so it's ready before players' apps ask for it.
+    threading.Thread(target=refresh_prices, args=(version,), daemon=True).start()
     return {"ok": True, "items": len(rows)}
 
 
+def refresh_prices(version: int) -> None:
+    try:
+        if _cache.get("version", -1) < version:
+            build_prices()
+    except Exception:
+        pass  # the next download builds it instead
+
+
+def build_prices() -> dict:
+    """Builds the full price list once per new scan and keeps it, plain and gzipped.
+    Only one thread builds at a time; the others wait and then reuse its result,
+    instead of every waiting request building its own copy."""
+    global _cache
+    with _build_lock:
+        realms: dict[str, list[str]] = {}
+        with closing(connect()) as conn:
+            version = conn.execute("SELECT COALESCE(MAX(id), 0) FROM scans").fetchone()[0]
+            if _cache.get("version", -1) >= version:
+                return _cache  # someone else already built this (or a newer) version
+            cutoff = int(time.time()) - MAX_AGE_DAYS * 86400
+            for realm_key, item_id, price, qty, seen, median, high in conn.execute(
+                "SELECT realm_key, item_id, min_buyout, quantity, seen_at, median_buyout, max_buyout "
+                "FROM prices WHERE seen_at >= ?",
+                (cutoff,),
+            ):
+                entry = f"{item_id}:{price}:{qty}:{seen}"
+                if median is not None and high is not None:
+                    entry += f":{median}:{high}"
+                realms.setdefault(realm_key, []).append(entry)
+        body = json.dumps({
+            "version": version,
+            "generated_at": int(time.time()),
+            "realms": {k: ";".join(v) for k, v in realms.items()},
+        }, separators=(",", ":")).encode("utf-8")
+        built = {"version": version, "body": body, "gzip": gzip.compress(body, compresslevel=6)}
+        _cache = built  # replaced in one step, so readers never see a half-built copy
+        return built
+
+
 @app.get("/api/prices")
-def get_prices(since: int = 0):
+def get_prices(request: Request, since: int = 0):
     with closing(connect()) as conn:
         version = conn.execute("SELECT COALESCE(MAX(id), 0) FROM scans").fetchone()[0]
-        if since and since >= version:
-            return {"version": version, "realms": None}
-        if _cache["version"] == version:
-            return _cache["payload"]
+    if since and since >= version:
+        return {"version": version, "realms": None}
 
-        cutoff = int(time.time()) - MAX_AGE_DAYS * 86400
-        realms: dict[str, list[str]] = {}
-        for realm_key, item_id, price, qty, seen, median, high in conn.execute(
-            "SELECT realm_key, item_id, min_buyout, quantity, seen_at, median_buyout, max_buyout "
-            "FROM prices WHERE seen_at >= ?",
-            (cutoff,),
-        ):
-            entry = f"{item_id}:{price}:{qty}:{seen}"
-            if median is not None and high is not None:
-                entry += f":{median}:{high}"
-            realms.setdefault(realm_key, []).append(entry)
-
-    payload = {
-        "version": version,
-        "generated_at": int(time.time()),
-        "realms": {k: ";".join(v) for k, v in realms.items()},
-    }
-    _cache.update(version=version, payload=payload)
-    return payload
+    cached = _cache
+    if cached.get("version", -1) < version:
+        cached = build_prices()
+    headers = {"Vary": "Accept-Encoding"}
+    if "gzip" in request.headers.get("accept-encoding", "").lower():
+        headers["Content-Encoding"] = "gzip"
+        return Response(cached["gzip"], media_type="application/json", headers=headers)
+    return Response(cached["body"], media_type="application/json", headers=headers)
 
 
 @app.get("/api/realms")

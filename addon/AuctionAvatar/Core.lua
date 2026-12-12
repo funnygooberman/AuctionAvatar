@@ -3,6 +3,8 @@ local ADDON, ns = ...
 -- ns.prices[itemID] = { minUnitBuyout, quantityListed, seenAt, medianUnitBuyout, maxUnitBuyout }
 -- (prices in copper; median and max are nil for data from older versions)
 ns.prices = {}
+-- Time of the newest scan in the loaded prices (yours or anyone's on your ruleset), or nil.
+ns.newestScan = nil
 
 local DEFAULTS = {
   scans = {},       -- [rulesetKey] = { ruleset, faction, scannedAt, data = "id:price:qty:ts;...", pending }
@@ -66,6 +68,7 @@ function ns.MergePriceString(s)
     local id, price, qty, ts, median, high = entry:match("^(%d+):(%d+):(%d+):(%d+):?(%d*):?(%d*)$")
     if id then
       id, ts = tonumber(id), tonumber(ts)
+      if not ns.newestScan or ts > ns.newestScan then ns.newestScan = ts end
       local cur = prices[id]
       if not cur or cur[3] < ts then
         prices[id] = { tonumber(price), tonumber(qty), ts, tonumber(median), tonumber(high) }
@@ -96,6 +99,7 @@ end
 local function LoadPrices()
   local key = ns.RulesetKey()
   wipe(ns.prices)
+  ns.newestScan = nil
 
   -- 1) Prices downloaded from the server by the companion app.
   local server = AuctionAvatar_ServerData
@@ -140,11 +144,9 @@ SlashCmdList.AUCTIONAVATAR = function(msg)
     ns.UploadNow()
   elseif msg == "" or msg == "status" then
     local key = ns.RulesetKey()
-    local server = AuctionAvatar_ServerData
-    local serverTime = server and server.updated or 0
     local mine = AuctionAvatarDB.scans[key]
     ns.Print(("Ruleset: %s | %d items with prices"):format(key, CountPrices()))
-    ns.Print("Server data: " .. (serverTime > 0 and (ns.FormatAge(serverTime) .. " old") or "none (is the companion app running?)"))
+    ns.Print("Newest scan on your ruleset: " .. (ns.newestScan and (ns.FormatAge(ns.newestScan) .. " ago") or "none yet (is the companion app running?)"))
     ns.Print("Your last scan: " .. (mine and (ns.FormatAge(mine.scannedAt) .. " ago") or "never"))
   else
     ns.Print("/aav status - show data status")

@@ -90,6 +90,7 @@ local function FinishScan(results)
     parts[count] = itemID .. ":" .. low .. ":" .. qty .. ":" .. now .. ":" .. median .. ":" .. high
     ns.prices[itemID] = { low, qty, now, median, high }
   end
+  ns.newestScan = now
 
   AuctionAvatarDB.scans[ns.RulesetKey()] = {
     ruleset = ns.RulesetName(),
@@ -199,10 +200,9 @@ function ns.UpdatePage()
     page.last:SetText("You haven't scanned this Auction House yet.")
   end
 
-  local server = AuctionAvatar_ServerData
-  local updated = server and server.updated or 0
-  page.loaded:SetText(("Prices loaded: %d items. Shared prices: %s."):format(
-    CountPrices(), updated > 0 and ("downloaded " .. ns.FormatAge(updated) .. " ago") or "none yet (is the app running?)"))
+  -- The newest scan anyone on this ruleset has shared, so players can see when it's worth scanning again.
+  page.loaded:SetText(("Prices loaded: %d items. Newest scan on your ruleset: %s."):format(
+    CountPrices(), ns.newestScan and (ns.FormatAge(ns.newestScan) .. " ago") or "none yet (is the app running?)"))
 
   local wait = CooldownLeft()
   if scanning then
