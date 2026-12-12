@@ -6,8 +6,12 @@ services:
       # Comma-separated list of keys allowed to upload scans. Set in .env.
       UPLOAD_API_KEYS: ${UPLOAD_API_KEYS}
       MAX_AGE_DAYS: ${MAX_AGE_DAYS:-14}
+      # Optional; if empty, the server works out its own address from each request.
+      PUBLIC_URL: ${PUBLIC_URL:-}
     volumes:
       - ./data:/data
+      # Files offered on the website. Fill with ./fetch-downloads.sh
+      - ./downloads:/downloads:ro
     expose:
       - "8000"
 

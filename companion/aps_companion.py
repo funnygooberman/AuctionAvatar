@@ -30,6 +30,31 @@ def log(msg: str) -> None:
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
 
 
+WOW_FLAVORS = ["_classic_era_", "_anniversary_", "_classic_", "_retail_"]
+
+
+def wow_install_roots() -> list[str]:
+    if sys.platform == "darwin":
+        return ["/Applications/World of Warcraft", os.path.expanduser("~/Applications/World of Warcraft")]
+    roots = []
+    for drive in "CDEFG":
+        roots += [rf"{drive}:\Program Files (x86)\World of Warcraft",
+                  rf"{drive}:\Program Files\World of Warcraft",
+                  rf"{drive}:\World of Warcraft",
+                  rf"{drive}:\Games\World of Warcraft"]
+    return roots
+
+
+def detect_wow_dir():
+    """Finds the game flavor folder that has this addon installed."""
+    for root in wow_install_roots():
+        for flavor in WOW_FLAVORS:
+            path = os.path.join(root, flavor)
+            if os.path.isdir(os.path.join(path, "Interface", "AddOns", ADDON_NAME)):
+                return path
+    return None
+
+
 # --------------------------------------------------------------------------- Lua parsing
 
 class LuaParser:
@@ -302,9 +327,20 @@ class Companion:
 
 def main() -> None:
     if not os.path.exists(CONFIG_PATH):
-        raise SystemExit(f"Missing {CONFIG_PATH}. Copy config.example.json to config.json and edit it.")
+        raise SystemExit(f"Missing {CONFIG_PATH}.\n"
+                         f"Download config.json from the AuctionPriceSync website and put it next to this app.")
     with open(CONFIG_PATH, "r", encoding="utf-8") as f:
         config = json.load(f)
+    if not config.get("server_url"):
+        raise SystemExit("config.json has no server_url.")
+    if not config.get("wow_dir"):
+        found = detect_wow_dir()
+        if not found:
+            raise SystemExit("Couldn't find your WoW folder with the AuctionPriceSync addon installed.\n"
+                             "Install the addon first, or set wow_dir in config.json to your game folder, e.g.\n"
+                             r"  C:\Program Files (x86)\World of Warcraft\_classic_era_" "\n"
+                             "  /Applications/World of Warcraft/_classic_era_")
+        config["wow_dir"] = found
     try:
         Companion(config).run()
     except KeyboardInterrupt:
@@ -312,4 +348,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            print(e.code if isinstance(e.code, str) else f"Exited with code {e.code}", file=sys.stderr)
+            if getattr(sys, "frozen", False):
+                input("\nPress Enter to close...")
+            sys.exit(1)

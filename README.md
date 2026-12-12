@@ -16,8 +16,9 @@ uses a small companion program that runs next to the game and moves data through
 | Folder | What it is |
 |---|---|
 | `addon/AuctionPriceSync/` | The WoW addon |
-| `companion/` | Companion app (Python, standard library only). Every user runs it. |
-| `server/` | API server (FastAPI + SQLite) plus Docker/Caddy files for DigitalOcean |
+| `companion/` | Companion app (Python, standard library only). Every user runs it. Built for Windows and Apple Silicon Macs. |
+| `server/` | API server and website (FastAPI + SQLite) plus Docker/Caddy files for DigitalOcean |
+| `.github/workflows/` | Builds the downloads and publishes them as a GitHub Release |
 
 ---
 
@@ -51,9 +52,36 @@ In game:
    nano .env                                      # set DOMAIN and UPLOAD_API_KEYS
    docker compose up -d --build
    ```
-4. Check it: `https://prices.yourdomain.com/health` should return `{"ok":true}`.
+4. Check it: open `https://prices.yourdomain.com`. You should see the website.
 
 The database is stored in `server/data/prices.db` on the droplet. Back it up if you care about it.
+
+### The website
+
+The server's home page lets players download the addon and companion app, gives setup steps for
+Windows and Mac, offers a `config.json` already pointed at your server, and lists which realms have
+price data.
+
+### Publishing a new version for download
+
+The download files are built by GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)),
+so you don't need a Mac to build the Mac app.
+
+1. Push a version tag from your PC:
+   ```
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+   GitHub builds the addon zip, the Windows companion, and the Apple Silicon Mac companion (about
+   5 minutes, under the repo's **Actions** tab). It then publishes them as a **Release**.
+2. On the droplet, copy them onto the website:
+   ```bash
+   cd aps/server && ./fetch-downloads.sh
+   ```
+   Set `GITHUB_REPO` in `.env` first. If the repo is private, also set `GITHUB_TOKEN` to a
+   fine-grained token with read-only **Contents** access to the repo.
+
+The download buttons stay greyed out until the files are there.
 
 **Who can do what:**
 - **Download** (`GET /api/prices`) is public, so any addon user can fetch prices.
@@ -65,22 +93,24 @@ Prices are stored per **realm and faction**. Items not seen in any scan for `MAX
 
 ## 3. Run the companion app (every user)
 
-1. Copy `companion/config.example.json` to `companion/config.json` and edit it:
-   - `wow_dir`: the game flavor folder, for example `...\World of Warcraft\_classic_era_`. It must
-     contain `Interface` and `WTF`.
-   - `server_url`: your server, for example `https://prices.yourdomain.com`.
-   - `api_key`: **leave empty for normal users.** Only scanners need an upload key.
-2. Run `python aps_companion.py` and leave it running while you play.
+Players should follow the steps on the website: download the companion for Windows or Mac, plus
+`config.json`, and put them in the same folder.
+
+`config.json` settings:
+- `server_url`: your server. It's already filled in when downloaded from the website.
+- `wow_dir`: leave empty to find it automatically. It searches the usual install locations on
+  Windows and `/Applications/World of Warcraft` on Mac, for a game folder that has the addon
+  installed. Otherwise set it to the game folder, for example `...\World of Warcraft\_classic_era_`.
+- `api_key`: **leave empty for normal users.** Only scanners need an upload key.
 
 It downloads new prices every 5 minutes and rewrites `Data.lua`. The addon loads that file on
 login, or when you `/reload`.
 
-**Giving it to friends without Python:** build a single .exe with
-```
-pip install pyinstaller
-pyinstaller --onefile companion/aps_companion.py
-```
-Then send them `dist/aps_companion.exe` plus a `config.json` to put next to it.
+To run from source instead: `python companion/aps_companion.py`, with `config.json` next to the
+script. It needs Python 3.9 or newer, standard library only.
+
+The apps aren't code-signed. Windows SmartScreen shows a warning, and on Mac players run
+`xattr -dr com.apple.quarantine .` in the app's folder once. The website explains both.
 
 ## Limitations
 

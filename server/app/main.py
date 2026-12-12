@@ -3,6 +3,10 @@
 POST /api/scans   upload a scan (needs X-Api-Key header matching UPLOAD_API_KEYS)
 GET  /api/prices  download latest prices for all realms (public; ?since=<version> to skip if unchanged)
 GET  /api/realms  summary per realm
+GET  /api/downloads  files available in DOWNLOADS_DIR
+GET  /           website
+GET  /config.json  companion config pre-filled with this server's URL
+GET  /downloads/<file>
 GET  /health
 """
 
@@ -13,17 +17,23 @@ import threading
 import time
 from contextlib import closing
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 DB_PATH = os.environ.get("DB_PATH", "prices.db")
 UPLOAD_KEYS = {k.strip() for k in os.environ.get("UPLOAD_API_KEYS", "").split(",") if k.strip()}
 MAX_AGE_DAYS = int(os.environ.get("MAX_AGE_DAYS", "14"))
+DOWNLOADS_DIR = os.environ.get("DOWNLOADS_DIR", "downloads")
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 ENTRY_RE = re.compile(r"(\d+):(\d+):(\d+):(\d+)")
 
 app = FastAPI(title="AuctionPriceSync")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.mount("/downloads", StaticFiles(directory=DOWNLOADS_DIR, check_dir=False), name="downloads")
 
 _write_lock = threading.Lock()
 _cache: dict = {"version": None, "payload": None}
@@ -70,6 +80,40 @@ class ScanUpload(BaseModel):
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+@app.get("/config.json", include_in_schema=False)
+def companion_config(request: Request):
+    server_url = PUBLIC_URL or str(request.base_url).rstrip("/")
+    config = {
+        "wow_dir": "",
+        "server_url": server_url,
+        "api_key": "",
+        "download_interval_seconds": 300,
+        "check_interval_seconds": 10,
+    }
+    return JSONResponse(config, headers={"Content-Disposition": 'attachment; filename="config.json"'})
+
+
+@app.get("/api/downloads")
+def list_downloads():
+    files = []
+    version = None
+    if os.path.isdir(DOWNLOADS_DIR):
+        for name in sorted(os.listdir(DOWNLOADS_DIR)):
+            path = os.path.join(DOWNLOADS_DIR, name)
+            if name == "version.txt":
+                with open(path, "r", encoding="utf-8") as f:
+                    version = f.read().strip() or None
+            elif os.path.isfile(path) and not name.startswith("."):
+                st = os.stat(path)
+                files.append({"name": name, "size": st.st_size, "modified": int(st.st_mtime)})
+    return {"version": version, "files": files}
 
 
 @app.post("/api/scans")

@@ -1,0 +1,85 @@
+# Builds the addon zip and the companion app for Windows and Apple Silicon Macs.
+# Push a tag like v0.2.0 to publish a GitHub Release with all three files, then run
+# server/fetch-downloads.sh on the droplet to put them on the website.
+# "Run workflow" from the Actions tab builds them without releasing (download from the run page).
+name: Build and release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stamp version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: sed -i "s/^## Version: .*/## Version: ${GITHUB_REF_NAME#v}/" addon/AuctionPriceSync/AuctionPriceSync.toc
+      - name: Zip addon
+        run: cd addon && zip -r ../AuctionPriceSync-addon.zip AuctionPriceSync
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon
+          path: AuctionPriceSync-addon.zip
+
+  companion-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyinstaller
+      - run: pyinstaller --onefile --name aps_companion companion/aps_companion.py
+      - name: Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pkg | Out-Null
+          Copy-Item dist/aps_companion.exe, companion/config.example.json pkg/
+          Compress-Archive -Path pkg/* -DestinationPath AuctionPriceSync-Companion-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-windows
+          path: AuctionPriceSync-Companion-Windows.zip
+
+  companion-macos-arm64:
+    # macos-latest runners are Apple Silicon (arm64).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyinstaller
+      - run: pyinstaller --onefile --target-arch arm64 --name aps_companion companion/aps_companion.py
+      - name: Check architecture
+        run: file dist/aps_companion | grep arm64
+      - name: Zip
+        run: |
+          mkdir pkg
+          cp dist/aps_companion companion/config.example.json pkg/
+          chmod +x pkg/aps_companion
+          cd pkg && zip -X ../AuctionPriceSync-Companion-macOS-arm64.zip *
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-macos-arm64
+          path: AuctionPriceSync-Companion-macOS-arm64.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [addon, companion-windows, companion-macos-arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
