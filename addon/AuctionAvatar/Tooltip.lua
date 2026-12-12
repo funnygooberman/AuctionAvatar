@@ -12,8 +12,16 @@ local function AddPriceLines(tooltip, itemID)
     return
   end
 
-  tooltip:AddDoubleLine("AH lowest buyout:", GetCoinTextureString(p[1]),
+  tooltip:AddDoubleLine("AH lowest buyout:", GetMoneyString(p[1], true),
     GOLD[1], GOLD[2], GOLD[3], WHITE[1], WHITE[2], WHITE[3])
+  if p[4] then
+    tooltip:AddDoubleLine("AH median:", GetMoneyString(p[4], true),
+      GOLD[1], GOLD[2], GOLD[3], WHITE[1], WHITE[2], WHITE[3])
+  end
+  if p[5] then
+    tooltip:AddDoubleLine("AH highest:", GetMoneyString(p[5], true),
+      GOLD[1], GOLD[2], GOLD[3], WHITE[1], WHITE[2], WHITE[3])
+  end
 
   local settings = AuctionAvatarDB and AuctionAvatarDB.settings or {}
   local info = {}
@@ -28,21 +36,12 @@ local function ItemIDFromLink(link)
   return link and tonumber(link:match("item:(%d+)"))
 end
 
-if TooltipDataProcessor and Enum and Enum.TooltipDataType then
-  -- Newer clients: one hook covers every tooltip that shows an item.
-  TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
-    local itemID = data and data.id
-    if not itemID and tooltip.GetItem then
-      itemID = ItemIDFromLink(select(2, tooltip:GetItem()))
-    end
-    AddPriceLines(tooltip, itemID)
-  end)
-else
-  -- Older clients.
-  local function OnTooltipSetItem(tooltip)
-    AddPriceLines(tooltip, ItemIDFromLink(select(2, tooltip:GetItem())))
+-- One hook covers every tooltip that shows an item (bags, AH, chat links, ...).
+TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
+  if tooltip:IsForbidden() then return end
+  local itemID = data and data.id
+  if not itemID and tooltip.GetItem then
+    itemID = ItemIDFromLink(select(2, tooltip:GetItem()))
   end
-  for _, tt in ipairs({ GameTooltip, ItemRefTooltip, ShoppingTooltip1, ShoppingTooltip2 }) do
-    if tt then tt:HookScript("OnTooltipSetItem", OnTooltipSetItem) end
-  end
-end
+  AddPriceLines(tooltip, itemID)
+end)

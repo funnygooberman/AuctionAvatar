@@ -46,7 +46,8 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 NEW_INSTALLS_PER_IP_PER_DAY = int(os.environ.get("NEW_INSTALLS_PER_IP_PER_DAY", "5"))
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
-ENTRY_RE = re.compile(r"(\d+):(\d+):(\d+):(\d+)")
+# id:min:qty:seen, optionally followed by :median:max (unit prices in copper)
+ENTRY_RE = re.compile(r"(\d+):(\d+):(\d+):(\d+)(?::(\d+):(\d+))?")
 MAX_ENTRIES = 250_000
 MAX_ITEM_ID = 10_000_000
 MAX_PRICE = 100_000_000_000   # 10 million gold, in copper
@@ -130,6 +131,11 @@ def init_db() -> None:
             conn.execute("ALTER TABLE scans ADD COLUMN uploader TEXT")
         if "install_id" not in cols:
             conn.execute("ALTER TABLE scans ADD COLUMN install_id TEXT")
+        price_cols = {r[1] for r in conn.execute("PRAGMA table_info(prices)")}
+        if "median_buyout" not in price_cols:
+            conn.execute("ALTER TABLE prices ADD COLUMN median_buyout INTEGER")
+        if "max_buyout" not in price_cols:
+            conn.execute("ALTER TABLE prices ADD COLUMN max_buyout INTEGER")
         conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('hash_salt', ?)", (secrets.token_hex(16),))
 
 
@@ -175,7 +181,7 @@ def build_config(request: Request) -> dict:
         "server_url": PUBLIC_URL or str(request.base_url).rstrip("/"),
         "api_key": PUBLIC_UPLOAD_KEY,
         "download_interval_seconds": 300,
-        "check_interval_seconds": 10,
+        "check_interval_seconds": 3,
     }
 
 
@@ -281,13 +287,18 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
 
     rows = []
     for m in ENTRY_RE.finditer(scan.data):
-        item_id, price, qty, seen = map(int, m.groups())
+        item_id, price, qty, seen = map(int, m.groups()[:4])
         if not (0 < item_id <= MAX_ITEM_ID and 0 < price <= MAX_PRICE and 0 < qty <= MAX_QUANTITY):
             continue
         seen = min(seen, now)
         if seen < now - MAX_SCAN_AGE:
             continue
-        rows.append((scan.realm_key, item_id, price, qty, seen))
+        median = high = None
+        if m.group(5) is not None:
+            median, high = int(m.group(5)), int(m.group(6))
+            if not (price <= median <= high <= MAX_PRICE):
+                median = high = None
+        rows.append((scan.realm_key, item_id, price, qty, seen, median, high))
         if len(rows) > MAX_ENTRIES:
             raise HTTPException(status_code=413, detail="Too many entries")
     if not rows:
@@ -298,12 +309,14 @@ def upload_scan(scan: ScanUpload, request: Request, x_api_key: str = Header(defa
     with _write_lock, closing(connect()) as conn, conn:
         conn.executemany(
             """
-            INSERT INTO prices (realm_key, item_id, min_buyout, quantity, seen_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO prices (realm_key, item_id, min_buyout, quantity, seen_at, median_buyout, max_buyout)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (realm_key, item_id) DO UPDATE SET
-                min_buyout = excluded.min_buyout,
-                quantity   = excluded.quantity,
-                seen_at    = excluded.seen_at
+                min_buyout    = excluded.min_buyout,
+                quantity      = excluded.quantity,
+                seen_at       = excluded.seen_at,
+                median_buyout = excluded.median_buyout,
+                max_buyout    = excluded.max_buyout
             WHERE excluded.seen_at >= prices.seen_at
             """,
             rows,
@@ -328,11 +341,15 @@ def get_prices(since: int = 0):
 
         cutoff = int(time.time()) - MAX_AGE_DAYS * 86400
         realms: dict[str, list[str]] = {}
-        for realm_key, item_id, price, qty, seen in conn.execute(
-            "SELECT realm_key, item_id, min_buyout, quantity, seen_at FROM prices WHERE seen_at >= ?",
+        for realm_key, item_id, price, qty, seen, median, high in conn.execute(
+            "SELECT realm_key, item_id, min_buyout, quantity, seen_at, median_buyout, max_buyout "
+            "FROM prices WHERE seen_at >= ?",
             (cutoff,),
         ):
-            realms.setdefault(realm_key, []).append(f"{item_id}:{price}:{qty}:{seen}")
+            entry = f"{item_id}:{price}:{qty}:{seen}"
+            if median is not None and high is not None:
+                entry += f":{median}:{high}"
+            realms.setdefault(realm_key, []).append(entry)
 
     payload = {
         "version": version,

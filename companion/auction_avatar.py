@@ -7,7 +7,7 @@ WoW addons can't use the internet, so this runs alongside the game and:
   * Downloads: fetches the latest prices from the server every few minutes and writes
     Interface/AddOns/AuctionAvatar/Data.lua, which the addon loads on login or /reload.
   * Reports usage: a random install id (made here, not tied to any account), the app version,
-    the OS, and the realms played. This powers the server's usage dashboard.
+    the OS, and the rulesets played. This powers the server's usage dashboard.
 
 Standard library only. Run:  python auction_avatar.py   (config.json next to this file)
 """
@@ -284,10 +284,11 @@ class Companion:
         self.server = config["server_url"].rstrip("/")
         self.api_key = config.get("api_key", "").strip()
         self.download_interval = int(config.get("download_interval_seconds", 300))
-        self.check_interval = int(config.get("check_interval_seconds", 10))
+        self.check_interval = min(int(config.get("check_interval_seconds", 3)), 3)  # pick up scans quickly
         self.data_lua = os.path.join(self.wow_dir, "Interface", "AddOns", ADDON_NAME, "Data.lua")
         self.mtimes: dict[str, float] = {}
         self.upload_retry_at = 0.0
+        self.next_download = 0.0
         self.state = {"uploaded": {}, "version": 0}
         if os.path.exists(STATE_PATH):
             with open(STATE_PATH, "r", encoding="utf-8") as f:
@@ -354,6 +355,7 @@ class Companion:
                     self.state["uploaded"][realm_key] = scanned_at
                     self.save_state()
                     log(f"Uploaded scan for {realm_key}: {res.get('items')} items")
+                    self.next_download = 0.0  # fetch the merged prices right away
                 except urllib.error.HTTPError as e:
                     detail = e.read().decode(errors="replace")
                     if e.code == 429 or e.code >= 500:
@@ -386,7 +388,7 @@ class Companion:
         self.write_data_lua(res)
         self.state["version"] = res["version"]
         self.save_state()
-        log(f"Downloaded prices for {len(res['realms'])} realm(s). /reload in game to load them.")
+        log(f"Downloaded prices for {len(res['realms'])} ruleset(s). /reload in game to load them.")
 
     def write_data_lua(self, res: dict) -> None:
         if not os.path.isdir(os.path.dirname(self.data_lua)):
@@ -413,13 +415,12 @@ class Companion:
         log(f"Server: {self.server}")
         log(f"Version: {APP_VERSION}")
         log("Uploading: " + ("enabled" if self.api_key else "disabled (no api_key; download only)"))
-        log("Sends anonymous usage data (random ID, app version, OS, realm names). See README.txt.")
-        next_download = 0.0
+        log("Sends anonymous usage data (random ID, app version, OS, rulesets played). See README.txt.")
         while True:
             self.check_uploads()
-            if time.time() >= next_download:
+            if time.time() >= self.next_download:
                 self.download()
-                next_download = time.time() + self.download_interval
+                self.next_download = time.time() + self.download_interval
             time.sleep(self.check_interval)
 
 

@@ -1,70 +1,137 @@
 local ADDON, ns = ...
 
--- Full-AH scanning.
---  * Classic-style clients: QueryAuctionItems(..., getAll = true). Blizzard allows this
---    once every ~15 minutes, and it returns every auction in one list.
---  * Retail-style clients: C_AuctionHouse.ReplicateItems(), the modern equivalent.
--- Results are processed in chunks across frames so the client doesn't freeze or disconnect.
+-- Full Auction House scan, and the "Auction Avatar" tab inside the Auction House window.
+-- Built for WoW Forever, which uses the modern Auction House (AuctionHouseFrame, C_AuctionHouse).
 
 local CHUNK_SIZE = 1000
+local SCAN_COOLDOWN = 15 * 60   -- Blizzard allows one full scan (ReplicateItems) about every 15 minutes
+local TAB_ID = "AuctionAvatar"
+local TAB_TEXT = "Auction Avatar"
 
 local ahOpen = false
-local scanMode = nil      -- nil | "legacy" | "modern"
-local processing = false
+local scanning = false    -- waiting for or reading scan results
+local processing = false  -- reading results
 local generation = 0      -- bumped to abort an in-progress scan
-local button, status
+local page                -- the frame shown when our tab is selected
+local ownTab              -- our tab button, when we made it ourselves (not through LibAHTab)
+
+-- ---------------------------------------------------------------------------
+-- Small helpers
 
 local function SetStatus(text)
-  if status then status:SetText(text or "") end
+  if page then page.status:SetText(text or "") end
+end
+
+local function SetProgress(done, total)
+  if not page then return end
+  if total and total > 0 then
+    page.progress:SetMinMaxValues(0, total)
+    page.progress:SetValue(done)
+    page.progress:Show()
+  else
+    page.progress:Hide()
+  end
+end
+
+local function CooldownLeft()
+  local last = AuctionAvatarDB.lastScanRequest or 0
+  return math.max(0, last + SCAN_COOLDOWN - time())
+end
+
+local function CountPrices()
+  local n = 0
+  for _ in pairs(ns.prices) do n = n + 1 end
+  return n
+end
+
+-- ---------------------------------------------------------------------------
+-- Uploading. WoW only writes addon data to disk on a UI reload or logout. The Upload
+-- button reloads the UI; the companion app then sees the saved scan and uploads it.
+
+function ns.UploadNow()
+  local mine = AuctionAvatarDB.scans[ns.RulesetKey()]
+  if not (mine and mine.pending) then
+    ns.Print("Nothing new to upload. Run a Full Scan first.")
+    return
+  end
+  ReloadUI()
+end
+
+-- ---------------------------------------------------------------------------
+-- Scanning
+
+-- listings = { unitPrice1, count1, unitPrice2, count2, ... } for one item.
+-- Returns min, total quantity, median and max unit price. The median is weighted by
+-- quantity, so a stack of 20 counts 20 times.
+local function Summarize(listings)
+  local pairsList, total = {}, 0
+  for i = 1, #listings, 2 do
+    pairsList[#pairsList + 1] = { listings[i], listings[i + 1] }
+    total = total + listings[i + 1]
+  end
+  table.sort(pairsList, function(a, b) return a[1] < b[1] end)
+  local half, seen, median = total / 2, 0, pairsList[#pairsList][1]
+  for _, p in ipairs(pairsList) do
+    seen = seen + p[2]
+    if seen >= half then
+      median = p[1]
+      break
+    end
+  end
+  return pairsList[1][1], total, median, pairsList[#pairsList][1]
 end
 
 local function FinishScan(results)
   local now = time()
   local parts, count = {}, 0
-  for itemID, r in pairs(results) do
+  for itemID, listings in pairs(results) do
+    local low, qty, median, high = Summarize(listings)
     count = count + 1
-    parts[count] = itemID .. ":" .. r[1] .. ":" .. r[2] .. ":" .. now
-    ns.prices[itemID] = { r[1], r[2], now }
+    parts[count] = itemID .. ":" .. low .. ":" .. qty .. ":" .. now .. ":" .. median .. ":" .. high
+    ns.prices[itemID] = { low, qty, now, median, high }
   end
 
-  AuctionAvatarDB.scans[ns.RealmKey()] = {
-    realm = GetRealmName(),
+  AuctionAvatarDB.scans[ns.RulesetKey()] = {
+    ruleset = ns.RulesetName(),
     faction = UnitFactionGroup("player"),
     scannedAt = now,
     data = table.concat(parts, ";"),
+    pending = true,  -- cleared after the next reload, once it has been written to disk
   }
 
-  scanMode, processing = nil, false
-  SetStatus(("Scanned %d items"):format(count))
-  ns.Print(("Scan complete: %d unique items."):format(count))
-  ns.Print("Type /reload (or log out) to save the scan so the companion app can upload it.")
+  scanning, processing = false, false
+  SetProgress(nil)
+  SetStatus(("Scanned %d items. Click Upload to share them (the UI reloads for a moment)."):format(count))
+  ns.Print(("Scan complete: %d items. Click Upload on the Auction Avatar tab, or type /aav upload."):format(count))
+  ns.UpdatePage()
 end
 
--- getInfo(index) must return the standard GetAuctionItemInfo tuple.
-local function ProcessAll(total, firstIndex, getInfo)
+local function ReadResults()
   local myGen = generation
+  local total = C_AuctionHouse.GetNumReplicateItems() or 0
   local results = {}
-  local i, last = firstIndex, firstIndex + total - 1
+  local i = 0
 
   local function step()
     if myGen ~= generation then return end -- aborted (AH closed)
-    local stop = math.min(i + CHUNK_SIZE - 1, last)
+    local stop = math.min(i + CHUNK_SIZE, total) - 1
     for idx = i, stop do
-      local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = getInfo(idx)
-      if itemID and buyout and buyout > 0 and count and count > 0 then
-        local unit = math.floor(buyout / count)
-        local r = results[itemID]
-        if not r then
-          results[itemID] = { unit, count }
-        else
-          if unit < r[1] then r[1] = unit end
-          r[2] = r[2] + count
+      local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(idx)
+      -- The AH sometimes returns entries for items that don't exist; skip them.
+      if itemID and buyout and buyout > 0 and count and count > 0 and C_Item.DoesItemExistByID(itemID) then
+        local listings = results[itemID]
+        if not listings then
+          listings = {}
+          results[itemID] = listings
         end
+        listings[#listings + 1] = math.floor(buyout / count)
+        listings[#listings + 1] = count
       end
     end
     i = stop + 1
-    if i <= last then
-      SetStatus(("Processing %d / %d"):format(i - firstIndex, total))
+    if i < total then
+      SetStatus(("Reading auctions: %d / %d"):format(i, total))
+      SetProgress(i, total)
       C_Timer.After(0, step)
     else
       FinishScan(results)
@@ -75,7 +142,7 @@ local function ProcessAll(total, firstIndex, getInfo)
 end
 
 function ns.StartScan()
-  if scanMode then
+  if scanning then
     ns.Print("A scan is already running.")
     return
   end
@@ -83,85 +150,226 @@ function ns.StartScan()
     ns.Print("Open the Auction House first.")
     return
   end
-
-  if QueryAuctionItems then
-    local _, canQueryAll = CanSendAuctionQuery()
-    if not canQueryAll then
-      ns.Print("Blizzard only allows a full scan about once every 15 minutes. Try again later.")
-      return
-    end
-    scanMode = "legacy"
-    SetStatus("Waiting for server...")
-    ns.Print("Full scan started. The game may freeze for a few seconds; that's normal.")
-    QueryAuctionItems("", nil, nil, 0, false, nil, true, false, nil)
-  elseif C_AuctionHouse and C_AuctionHouse.ReplicateItems then
-    scanMode = "modern"
-    SetStatus("Waiting for server...")
-    ns.Print("Full scan started.")
-    C_AuctionHouse.ReplicateItems()
-  else
-    ns.Print("This client has no full-scan API I know how to use.")
+  local wait = CooldownLeft()
+  if wait > 0 then
+    ns.Print(("Blizzard allows one full scan every 15 minutes. Next scan in %d:%02d."):format(math.floor(wait / 60), wait % 60))
     return
   end
 
-  -- If the game ignores the request (e.g. scanned too recently), don't wait forever.
+  scanning = true
+  AuctionAvatarDB.lastScanRequest = time()
+  SetStatus("Waiting for the Auction House...")
+  ns.Print("Full scan started.")
+  ns.UpdatePage()
+  C_AuctionHouse.ReplicateItems()
+
+  -- If the server ignores the request, don't wait forever.
   local myGen = generation
   C_Timer.After(90, function()
-    if scanMode and not processing and generation == myGen then
-      scanMode = nil
-      SetStatus("")
-      ns.Print("The AH didn't respond. Full scans are limited to about once every 15 minutes; try again later.")
+    if scanning and not processing and generation == myGen then
+      scanning = false
+      SetStatus("The Auction House didn't respond. Try again in a few minutes.")
+      ns.UpdatePage()
     end
   end)
 end
 
-local function CreateScanButton()
-  if button then return end
-  local parent = AuctionFrame or AuctionHouseFrame
-  if not parent then return end
-
-  button = CreateFrame("Button", "AuctionAvatarScanButton", parent, "UIPanelButtonTemplate")
-  button:SetSize(110, 22)
-  -- Adjust if it overlaps something in your client's AH layout.
-  button:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -40, -14)
-  button:SetText("Full Scan")
-  button:SetScript("OnClick", ns.StartScan)
-
-  status = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  status:SetPoint("RIGHT", button, "LEFT", -8, 0)
+local function AbortScan()
+  if not scanning then return end
+  generation = generation + 1
+  scanning, processing = false, false
+  SetProgress(nil)
+  ns.Print("Scan stopped because the Auction House was closed.")
 end
+
+-- ---------------------------------------------------------------------------
+-- The page shown under our tab
+
+function ns.UpdatePage()
+  if not page then return end
+  local mine = AuctionAvatarDB.scans[ns.RulesetKey()]
+
+  page.heading:SetText(("%s, %s"):format(ns.RulesetName(), UnitFactionGroup("player") or ""))
+
+  if mine and mine.data and mine.data ~= "" then
+    local _, separators = mine.data:gsub(";", "")
+    page.last:SetText(("Your last scan: %s ago, %d items%s."):format(
+      ns.FormatAge(mine.scannedAt), separators + 1, mine.pending and " (not uploaded yet)" or ", saved for the app to upload"))
+  else
+    page.last:SetText("You haven't scanned this Auction House yet.")
+  end
+
+  local server = AuctionAvatar_ServerData
+  local updated = server and server.updated or 0
+  page.loaded:SetText(("Prices loaded: %d items. Shared prices: %s."):format(
+    CountPrices(), updated > 0 and ("downloaded " .. ns.FormatAge(updated) .. " ago") or "none yet (is the app running?)"))
+
+  local wait = CooldownLeft()
+  if scanning then
+    page.scan:Disable()
+    page.scan:SetText("Scanning...")
+  elseif wait > 0 then
+    page.scan:Disable()
+    page.scan:SetText(("Next scan in %d:%02d"):format(math.floor(wait / 60), wait % 60))
+  else
+    page.scan:Enable()
+    page.scan:SetText("Full Scan")
+  end
+
+  if mine and mine.pending and not scanning then
+    page.upload:Enable()
+  else
+    page.upload:Disable()
+  end
+end
+
+local function Text(parent, template, width)
+  local fs = parent:CreateFontString(nil, "OVERLAY", template)
+  if width then fs:SetWidth(width) end
+  fs:SetJustifyH("LEFT")
+  return fs
+end
+
+local function CreatePage()
+  -- Same area Auctionator's tabs use: the Auction House body, between the title and the bottom bar.
+  page = CreateFrame("Frame", "AuctionAvatarPage", AuctionHouseFrame, "InsetFrameTemplate")
+  page:SetPoint("LEFT", 4, 0)
+  page:SetPoint("RIGHT", -4, 0)
+  page:SetPoint("TOP", 0, -60)
+  page:SetPoint("BOTTOM", 0, 27)
+  page:Hide()
+
+  local content = CreateFrame("Frame", nil, page)
+  content:SetSize(460, 320)
+  content:SetPoint("TOP", 0, -40)
+
+  local title = Text(content, "GameFontNormalHuge")
+  title:SetPoint("TOPLEFT")
+  title:SetText("Auction Avatar")
+
+  page.heading = Text(content, "GameFontNormal", 460)
+  page.heading:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
+
+  local intro = Text(content, "GameFontHighlight", 460)
+  intro:SetPoint("TOPLEFT", page.heading, "BOTTOMLEFT", 0, -12)
+  intro:SetText("Scan the whole Auction House, then upload it so everyone on your ruleset and faction gets current prices.")
+
+  page.scan = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+  page.scan:SetSize(170, 28)
+  page.scan:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -18)
+  page.scan:SetText("Full Scan")
+  page.scan:SetScript("OnClick", ns.StartScan)
+
+  page.upload = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+  page.upload:SetSize(170, 28)
+  page.upload:SetPoint("LEFT", page.scan, "RIGHT", 12, 0)
+  page.upload:SetText("Upload")
+  page.upload:SetScript("OnClick", ns.UploadNow)
+
+  page.progress = CreateFrame("StatusBar", nil, content)
+  page.progress:SetSize(460, 10)
+  page.progress:SetPoint("TOPLEFT", page.scan, "BOTTOMLEFT", 0, -14)
+  page.progress:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+  page.progress:SetStatusBarColor(0.25, 0.55, 1)
+  local track = page.progress:CreateTexture(nil, "BACKGROUND")
+  track:SetAllPoints()
+  track:SetColorTexture(1, 1, 1, 0.08)
+  page.progress:Hide()
+
+  page.status = Text(content, "GameFontHighlight", 460)
+  page.status:SetPoint("TOPLEFT", page.scan, "BOTTOMLEFT", 0, -34)
+
+  page.last = Text(content, "GameFontDisable", 460)
+  page.last:SetPoint("TOPLEFT", page.status, "BOTTOMLEFT", 0, -24)
+
+  page.loaded = Text(content, "GameFontDisable", 460)
+  page.loaded:SetPoint("TOPLEFT", page.last, "BOTTOMLEFT", 0, -6)
+
+  local hint = Text(content, "GameFontDisableSmall", 460)
+  hint:SetPoint("TOPLEFT", page.loaded, "BOTTOMLEFT", 0, -18)
+  hint:SetText("Blizzard allows one full scan every 15 minutes. Keep the Auction Avatar app running so uploads go through and prices stay current.")
+
+  page:SetScript("OnShow", ns.UpdatePage)
+  -- Keep the "Next scan in" countdown ticking while the tab is open.
+  local elapsed = 0
+  page:SetScript("OnUpdate", function(_, dt)
+    elapsed = elapsed + dt
+    if elapsed >= 1 then
+      elapsed = 0
+      if not processing then ns.UpdatePage() end
+    end
+  end)
+end
+
+-- ---------------------------------------------------------------------------
+-- The tab button, added after Buy / Sell / Auctions the same way Auctionator does it.
+-- If Auctionator (or another addon) has loaded LibAHTab, use it so all addon tabs line
+-- up in one row. Otherwise do the same thing ourselves: the button sits on its own
+-- holder frame next to Blizzard's tabs, and is NOT added to AuctionHouseFrame.Tabs,
+-- which would taint Blizzard's code (and break bag actions until a reload).
+
+local function SelectOwnTab()
+  AuctionHouseFrame:SetDisplayMode({})   -- hides all of Blizzard's Auction House pages
+  AuctionHouseFrame.displayMode = nil
+  for _, t in ipairs(AuctionHouseFrame.Tabs) do
+    PanelTemplates_DeselectTab(t)
+  end
+  PanelTemplates_SelectTab(ownTab)
+  AuctionHouseFrame:SetTitle(TAB_TEXT)
+  page:Show()
+end
+
+local function CreateOwnTab()
+  local holder = CreateFrame("Frame", nil, AuctionHouseFrame)
+  holder:SetSize(10, 10)
+  holder:SetPoint("TOPLEFT", AuctionHouseFrame.Tabs[#AuctionHouseFrame.Tabs], "TOPRIGHT")
+
+  ownTab = CreateFrame("Button", "AuctionAvatarTab", holder, "AuctionHouseFrameDisplayModeTabTemplate")
+  ownTab:SetText(TAB_TEXT)
+  PanelTemplates_TabResize(ownTab, 20, nil, 70)
+  ownTab:SetPoint("TOPLEFT", holder, "TOPLEFT", 3, 0)
+  PanelTemplates_DeselectTab(ownTab)
+  ownTab:SetScript("OnClick", SelectOwnTab)
+
+  -- Clicking Buy / Sell / Auctions switches Blizzard's display mode: hide our page.
+  hooksecurefunc(AuctionHouseFrame, "SetDisplayMode", function(_, mode)
+    if mode ~= nil and #mode > 0 then
+      page:Hide()
+      PanelTemplates_DeselectTab(ownTab)
+    end
+  end)
+end
+
+local function CreateTab()
+  if page then return end
+  CreatePage()
+  local LibAHTab = LibStub and LibStub("LibAHTab-1-0", true)
+  if LibAHTab then
+    LibAHTab:CreateTab(TAB_ID, page, TAB_TEXT, TAB_TEXT)
+  else
+    CreateOwnTab()
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Events
 
 local events = CreateFrame("Frame")
-events:RegisterEvent("AUCTION_HOUSE_SHOW")
-events:RegisterEvent("AUCTION_HOUSE_CLOSED")
-events:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
-if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
-  events:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-end
+events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
+events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
+events:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 
-events:SetScript("OnEvent", function(_, event)
-  if event == "AUCTION_HOUSE_SHOW" then
+events:SetScript("OnEvent", function(_, event, paneType)
+  if event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" and paneType == Enum.PlayerInteractionType.Auctioneer then
     ahOpen = true
-    CreateScanButton()
-  elseif event == "AUCTION_HOUSE_CLOSED" then
+    CreateTab()
+    ns.UpdatePage()
+  elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" and paneType == Enum.PlayerInteractionType.Auctioneer then
     ahOpen = false
-    if scanMode then
-      generation = generation + 1
-      scanMode, processing = nil, false
-      SetStatus("")
-      ns.Print("Scan aborted because the Auction House was closed.")
-    end
-  elseif event == "AUCTION_ITEM_LIST_UPDATE" and scanMode == "legacy" and not processing then
+    AbortScan()
+    SetStatus("")
+  elseif event == "REPLICATE_ITEM_LIST_UPDATE" and scanning and not processing then
     processing = true
-    -- Give the client a moment to finish populating the list.
-    C_Timer.After(0.5, function()
-      if scanMode ~= "legacy" then return end
-      local _, total = GetNumAuctionItems("list")
-      ProcessAll(total or 0, 1, function(i) return GetAuctionItemInfo("list", i) end)
-    end)
-  elseif event == "REPLICATE_ITEM_LIST_UPDATE" and scanMode == "modern" and not processing then
-    processing = true
-    local total = C_AuctionHouse.GetNumReplicateItems()
-    ProcessAll(total or 0, 0, C_AuctionHouse.GetReplicateItemInfo)
+    ReadResults()
   end
 end)

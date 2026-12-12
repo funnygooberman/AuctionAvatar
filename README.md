@@ -9,7 +9,7 @@ WoW addons **cannot access the internet**. Blizzard blocks it. Like TradeSkillMa
 uses a small companion program that runs next to the game and moves data through files:
 
 ```
- Scan in AH ─▶ /reload ─▶ SavedVariables/AuctionAvatar.lua ─▶ companion ─▶ POST /api/scans ─▶ server
+ Scan in AH ─▶ Upload (reload) ─▶ SavedVariables/AuctionAvatar.lua ─▶ companion ─▶ POST /api/scans ─▶ server
  Tooltip   ◀─ login/reload ◀─ AddOns/AuctionAvatar/Data.lua ◀─ companion ◀─ GET /api/prices ◀─ server
 ```
 
@@ -33,11 +33,19 @@ it manually, copy `addon/AuctionAvatar` into
    "out of date".
 
 In game:
-- Hover any item to see the `AH lowest buyout:` line, how many are listed, and how old the price is.
-- Open the AH and click **Full Scan**, or type `/aav scan`. Blizzard allows a full scan about every
-  15 minutes. On large Auction Houses the game can freeze for a few seconds during a scan.
-- **After a scan, type `/reload`.** The game only writes addon data to disk on reload or logout,
-  which is what lets the companion upload it.
+- Hover any item to see its lowest, median and highest AH buyout (per item), how many are listed,
+  and how old the price is. The median is weighted by quantity, so one overpriced listing doesn't skew it.
+- The Auction House gets an **Auction Avatar tab** next to Buy / Sell / Auctions, added the
+  same way Auctionator adds its tabs. If Auctionator is installed, the tab goes in the same row
+  as Auctionator's. Click **Full Scan** on that tab, or type `/aav scan`. Blizzard allows one full
+  scan every 15 minutes, and the button shows when the next one is available.
+- After a scan, click **Upload** on the tab (or type `/aav upload`). WoW only writes addon data
+  to disk on a UI reload or logout, so Upload reloads the UI. The companion picks up the saved
+  scan within about 3 seconds and uploads it. Logging out works too.
+- WoW Forever has no realms. Everyone on the same ruleset (PvE, PvP, RP, RPPvP or Hardcore),
+  faction and region shares one Auction House, so prices are kept per ruleset and faction, for
+  example `US PvE-Horde`. Scans made at the neutral Blackwater Auction House are filed under
+  your own faction.
 - `/aav status` shows how many prices are loaded and how old they are.
 
 ## 2. Host the server on DigitalOcean
@@ -62,7 +70,7 @@ The database is stored in `server/data/prices.db` on the droplet. Back it up if 
 ### The website
 
 The server's home page has one download each for Windows and Mac, setup steps, and a list of
-realms with price data. Each download is a zip containing the companion app, the addon, and a
+rulesets with price data. Each download is a zip containing the companion app, the addon, and a
 readme. The server adds a `config.json` to the zip as it's downloaded, already filled in with your
 server's address and the shared upload key, so players don't need to edit anything.
 
@@ -102,7 +110,7 @@ The download buttons stay greyed out until the files are there.
     after that contain the new key.
 - **Your own keys** (`UPLOAD_API_KEYS`) skip the rate limit. Never give them out.
 
-Prices are stored per **realm and faction**. Items not seen in any scan for `MAX_AGE_DAYS`
+Prices are stored per **ruleset and faction** (for example `US PvE-Horde`). Items not seen in any scan for `MAX_AGE_DAYS`
 (default 14) are left out of downloads.
 
 ## Usage dashboard
@@ -111,9 +119,9 @@ A private dashboard on its own domain shows how many people use Auction Avatar a
 - active players (24 hours, 7 days, and the selected period), new players, and all-time players;
 - downloads per day by platform, and scans uploaded per day;
 - operating systems and app versions in use;
-- realms players log into and scan;
+- rulesets players log into and scan;
 - a searchable list of players: when each was first and last seen, days active, scans
-  uploaded, OS, app version, and realms.
+  uploaded, OS, app version, and rulesets.
 
 **Setup on the droplet:**
 1. In Cloudflare, add an `A` record for the dashboard, for example `dashboard` pointing at the
@@ -129,7 +137,7 @@ With no `ADMIN_PASSWORD`, the dashboard is turned off.
 **What's collected:** the companion sends a check-in every 5 minutes with:
 - a random install ID, made on the player's computer and not tied to any account;
 - the app version and operating system;
-- the realm and faction names the player has logged into.
+- the rulesets and factions the player has logged into.
 
 Website downloads are counted per platform per day. IP addresses are only stored as salted
 hashes, used to limit uploads and fake installs; the hash can't be turned back into the address.

@@ -241,7 +241,7 @@
     <div class="nav-links">
       <a href="#download">Download</a>
       <a href="#setup">Setup</a>
-      <a href="#realms">Realms</a>
+      <a href="#realms">Rulesets</a>
     </div>
   </div>
 </nav>
@@ -251,7 +251,7 @@
     <div>
       <div class="pill"><span class="live"></span><span id="hero-pill">Free WoW addon</span></div>
       <h1>AH Prices Always Up To Date</h1>
-      <p class="lead">Hover over any item to see its lowest buyout on your realm. Prices come from full AH scans uploaded by players.</p>
+      <p class="lead">Hover over any item to see its lowest buyout on your ruleset. Prices come from full AH scans uploaded by players.</p>
       <div class="actions">
         <a class="btn btn-primary" href="#download">Download</a>
         <a class="btn btn-ghost" href="#setup">Setup guide</a>
@@ -337,7 +337,7 @@ xattr -dr com.apple.quarantine .
     </ol>
 
     <div class="aside">
-      <strong>Help keep prices fresh.</strong> Open the Auction House, click <strong>Full Scan</strong>, then type <code>/reload</code>. The app uploads your scan so everyone on your realm gets new prices. <code>/aav status</code> shows how old your prices are.
+      <strong>Help keep prices fresh.</strong> Open the Auction House and click <strong>Full Scan</strong> on the Auction Avatar tab. When it finishes, click <strong>Upload</strong>. The game reloads for a moment and the app sends your scan to everyone on your ruleset and faction. <code>/aav status</code> shows how old your prices are.
     </div>
   </div>
 </section>
@@ -345,17 +345,17 @@ xattr -dr com.apple.quarantine .
 <section id="realms">
   <div class="container">
     <div class="section-head">
-      <h2>Realms</h2>
-      <p>Realms that have price data, and when each was last scanned.</p>
+      <h2>Rulesets</h2>
+      <p>WoW Forever has no realms: everyone on the same ruleset and faction shares an Auction House. These have price data.</p>
     </div>
 
     <div class="table-tools">
-      <input class="search" id="realm-search" type="search" placeholder="Search realms" aria-label="Search realms">
+      <input class="search" id="realm-search" type="search" placeholder="Search rulesets" aria-label="Search rulesets">
       <span class="count" id="realm-count"></span>
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Realm</th><th>Faction</th><th class="num">Items</th><th>Last scan</th></tr></thead>
+        <thead><tr><th>Ruleset</th><th>Faction</th><th class="num">Items</th><th>Last scan</th></tr></thead>
         <tbody id="realm-rows"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
       </table>
     </div>
@@ -374,8 +374,8 @@ xattr -dr com.apple.quarantine .
         <ul>
           <li>A random ID made on your computer the first time the app runs. It isn't linked to your Battle.net account or your characters.</li>
           <li>The app version and your operating system, like Windows 11 or macOS 15.</li>
-          <li>The names of the realms and factions you've logged into, like Whitemane-Horde.</li>
-          <li>Your Auction House scans, which are shared with everyone on your realm.</li>
+          <li>The rulesets and factions you've logged into, like US PvE-Horde.</li>
+          <li>Your Auction House scans, which are shared with everyone on your ruleset and faction.</li>
         </ul>
       </div>
       <div>
@@ -448,13 +448,13 @@ xattr -dr com.apple.quarantine .
   function renderRealms() {
     const q = search.value.trim().toLowerCase();
     const shown = realms.filter(r => !q || r.realm.toLowerCase().includes(q) || r.faction.toLowerCase().includes(q));
-    document.getElementById("realm-count").textContent = realms.length ? `${realms.length} realm${realms.length === 1 ? "" : "s"}` : "";
+    document.getElementById("realm-count").textContent = realms.length ? `${realms.length} ruleset${realms.length === 1 ? "" : "s"}` : "";
     tbody.textContent = "";
     if (!shown.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 4; td.className = "empty";
-      td.textContent = realms.length ? "No realms match." : "No scans uploaded yet.";
+      td.textContent = realms.length ? "No rulesets match." : "No scans uploaded yet.";
       tr.appendChild(td); tbody.appendChild(tr);
       return;
     }
@@ -501,7 +501,7 @@ xattr -dr com.apple.quarantine .
     }).sort((a, b) => b.last_seen - a.last_seen);
     renderRealms();
   }).catch(() => {
-    tbody.innerHTML = '<tr><td colspan="4" class="empty">Couldn\'t load realms.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" class="empty">Couldn\'t load rulesets.</td></tr>';
   });
 </script>
 </body>

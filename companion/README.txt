@@ -19,8 +19,9 @@ and uploads your own Auction House scans.
 
 In game
   - Hover over any item to see its lowest buyout.
-  - Open the Auction House and click "Full Scan" to scan it, then type /reload
-    so the app can upload your scan.
+  - Open the Auction House, click the "Auction Avatar" tab at the bottom, then
+    "Full Scan". When it finishes, click "Upload". The game reloads for a moment
+    so the app can send your scan to everyone on your ruleset and faction.
   - /aav status shows whether prices loaded.
 
 Usage data
@@ -28,7 +29,7 @@ Usage data
   can see how many people use Auction Avatar:
     - a random ID made on this computer (not linked to your account or characters)
     - the app version and your operating system
-    - the names of the realms and factions you've logged into
+    - the rulesets and factions you've logged into (like US PvE-Horde)
   It never sends character names, account names, or your IP address, though a scrambled
   version of your IP is kept to stop spam. Closing the app stops it.
 

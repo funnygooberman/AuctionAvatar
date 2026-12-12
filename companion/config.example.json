@@ -3,5 +3,5 @@
   "server_url": "https://prices.example.com",
   "api_key": "",
   "download_interval_seconds": 300,
-  "check_interval_seconds": 10
+  "check_interval_seconds": 3
 }

@@ -195,7 +195,7 @@
         <div class="tile"><div class="label">All-time players</div><div class="value" data-kpi="total_installs">–</div></div>
         <div class="tile"><div class="label" data-range-label="Scans uploaded">Scans uploaded</div><div class="value" data-kpi="scans_range">–</div></div>
         <div class="tile"><div class="label" data-range-label="Downloads">Downloads</div><div class="value" data-kpi="downloads_range">–</div></div>
-        <div class="tile"><div class="label">Realms with fresh prices</div><div class="value" data-kpi="realms_fresh">–</div></div>
+        <div class="tile"><div class="label">Rulesets with fresh prices</div><div class="value" data-kpi="realms_fresh">–</div></div>
       </div>
     </div>
 
@@ -246,10 +246,10 @@
 
     <div class="grid">
       <div class="card">
-        <div class="card-head"><div><h2>Realms</h2><p class="desc">Where players log in and scan, in this period.</p></div></div>
+        <div class="card-head"><div><h2>Rulesets</h2><p class="desc">Where players log in and scan, in this period.</p></div></div>
         <div class="table-scroll">
           <table>
-            <thead><tr><th>Realm</th><th>Faction</th><th class="num">Players</th><th class="num">Scans</th><th>Last scan</th></tr></thead>
+            <thead><tr><th>Ruleset</th><th>Faction</th><th class="num">Players</th><th class="num">Scans</th><th>Last scan</th></tr></thead>
             <tbody id="realm-rows"></tbody>
           </table>
         </div>
@@ -268,7 +268,7 @@
               <th data-sort="install_id">Player</th>
               <th data-sort="os">OS</th>
               <th data-sort="version">Version</th>
-              <th>Realms</th>
+              <th>Rulesets</th>
               <th class="num" data-sort="days_active">Days active</th>
               <th class="num" data-sort="scans">Scans</th>
               <th data-sort="first_seen">First seen</th>
@@ -561,7 +561,7 @@
     const rb = $("#realm-rows");
     rb.textContent = "";
     if (!data.realms.length) {
-      const tr = el("tr", "empty-row"); const td = el("td", null, "No realm activity in this period."); td.colSpan = 5; tr.appendChild(td); rb.appendChild(tr);
+      const tr = el("tr", "empty-row"); const td = el("td", null, "No ruleset activity in this period."); td.colSpan = 5; tr.appendChild(td); rb.appendChild(tr);
     }
     for (const r of data.realms) {
       const [realm, faction] = splitRealm(r.realm_key);

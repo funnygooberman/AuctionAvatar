@@ -1,11 +1,12 @@
 local ADDON, ns = ...
 
--- ns.prices[itemID] = { unitMinBuyout (copper), quantityListed, seenAt (epoch seconds) }
+-- ns.prices[itemID] = { minUnitBuyout, quantityListed, seenAt, medianUnitBuyout, maxUnitBuyout }
+-- (prices in copper; median and max are nil for data from older versions)
 ns.prices = {}
 
 local DEFAULTS = {
-  scans = {},       -- [realmKey] = { realm, faction, scannedAt, data = "id:price:qty:ts;..." }
-  seen = {},        -- [realmKey] = last login time; the companion reports these realms for usage stats
+  scans = {},       -- [rulesetKey] = { ruleset, faction, scannedAt, data = "id:price:qty:ts;...", pending }
+  seen = {},        -- [rulesetKey] = last login time; the companion reports these for usage stats
   settings = {
     showQuantity = true,
     showAge = true,
@@ -33,21 +34,43 @@ function ns.Print(...)
   print("|cff33ccffAuction Avatar|r:", ...)
 end
 
--- Prices are tracked per realm and faction, since each faction has its own AH.
-function ns.RealmKey()
-  return (GetRealmName() or "Unknown") .. "-" .. (UnitFactionGroup("player") or "Neutral")
+-- WoW Forever has no realms. Everyone on the same ruleset, faction and region shares one
+-- Auction House, so prices are kept per "<region> <ruleset>-<faction>", e.g. "US PvE-Horde".
+function ns.RulesetName()
+  local pvp = C_GameRules.IsGameRuleActive(Enum.GameRule.PvPRuleset)
+  local rp = C_GameRules.IsGameRuleActive(Enum.GameRule.RPRuleset)
+  local rule
+  if pvp and rp then
+    rule = "RPPvP"
+  elseif pvp then
+    rule = "PvP"
+  elseif rp then
+    rule = "RP"
+  elseif C_GameRules.IsGameRuleActive(Enum.GameRule.HardcoreRuleset) then
+    rule = "Hardcore"
+  else
+    rule = "PvE"
+  end
+  return (GetCurrentRegionName() or "US") .. " " .. rule
 end
 
--- Merges an "id:price:qty:ts;..." string into ns.prices, keeping the newer entry per item.
+function ns.RulesetKey()
+  return ns.RulesetName() .. "-" .. (UnitFactionGroup("player") or "Neutral")
+end
+
+-- Merges an "id:min:qty:ts[:median:max];..." string into ns.prices, keeping the newer entry per item.
 function ns.MergePriceString(s)
   if type(s) ~= "string" then return 0 end
   local prices, n = ns.prices, 0
-  for id, price, qty, ts in s:gmatch("(%d+):(%d+):(%d+):(%d+)") do
-    id, ts = tonumber(id), tonumber(ts)
-    local cur = prices[id]
-    if not cur or cur[3] < ts then
-      prices[id] = { tonumber(price), tonumber(qty), ts }
-      n = n + 1
+  for entry in s:gmatch("[^;]+") do
+    local id, price, qty, ts, median, high = entry:match("^(%d+):(%d+):(%d+):(%d+):?(%d*):?(%d*)$")
+    if id then
+      id, ts = tonumber(id), tonumber(ts)
+      local cur = prices[id]
+      if not cur or cur[3] < ts then
+        prices[id] = { tonumber(price), tonumber(qty), ts, tonumber(median), tonumber(high) }
+        n = n + 1
+      end
     end
   end
   return n
@@ -71,7 +94,7 @@ local function CountPrices()
 end
 
 local function LoadPrices()
-  local key = ns.RealmKey()
+  local key = ns.RulesetKey()
   wipe(ns.prices)
 
   -- 1) Prices downloaded from the server by the companion app.
@@ -92,7 +115,19 @@ loader:RegisterEvent("PLAYER_LOGIN")
 loader:SetScript("OnEvent", function()
   AuctionAvatarDB = AuctionAvatarDB or {}
   ApplyDefaults(AuctionAvatarDB, DEFAULTS)
-  AuctionAvatarDB.seen[ns.RealmKey()] = time()
+  AuctionAvatarDB.settings.autoUpload = nil  -- old setting, no longer used
+  -- Older versions keyed by realm name, which is empty on Forever ("-Alliance").
+  for k in pairs(AuctionAvatarDB.seen) do
+    if k:sub(1, 1) == "-" then AuctionAvatarDB.seen[k] = nil end
+  end
+  for k in pairs(AuctionAvatarDB.scans) do
+    if k:sub(1, 1) == "-" then AuctionAvatarDB.scans[k] = nil end
+  end
+  local key = ns.RulesetKey()
+  AuctionAvatarDB.seen[key] = time()
+  -- A scan made before this reload/login has now been written to disk for the app.
+  local mine = AuctionAvatarDB.scans[key]
+  if mine then mine.pending = nil end
   LoadPrices()
 end)
 
@@ -101,16 +136,19 @@ SlashCmdList.AUCTIONAVATAR = function(msg)
   msg = ((msg or ""):lower()):match("^%s*(.-)%s*$")
   if msg == "scan" then
     ns.StartScan()
+  elseif msg == "upload" then
+    ns.UploadNow()
   elseif msg == "" or msg == "status" then
-    local key = ns.RealmKey()
+    local key = ns.RulesetKey()
     local server = AuctionAvatar_ServerData
     local serverTime = server and server.updated or 0
     local mine = AuctionAvatarDB.scans[key]
-    ns.Print(("Realm: %s | %d items with prices"):format(key, CountPrices()))
+    ns.Print(("Ruleset: %s | %d items with prices"):format(key, CountPrices()))
     ns.Print("Server data: " .. (serverTime > 0 and (ns.FormatAge(serverTime) .. " old") or "none (is the companion app running?)"))
     ns.Print("Your last scan: " .. (mine and (ns.FormatAge(mine.scannedAt) .. " ago") or "never"))
   else
     ns.Print("/aav status - show data status")
     ns.Print("/aav scan - full AH scan (AH must be open)")
+    ns.Print("/aav upload - send your last scan now (reloads the UI)")
   end
 end
