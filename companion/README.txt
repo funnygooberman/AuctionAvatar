@@ -2,19 +2,25 @@ Auction Avatar
 ==============
 
 Windows
-  1. Double-click AuctionAvatar.exe and leave the window open while you play.
+  1. Double-click AuctionAvatar.exe. A window opens; leave it open while you play.
      If Windows SmartScreen stops it, click "More info", then "Run anyway".
   2. Start WoW (or restart it if it was already open).
 
 Mac
   1. macOS blocks apps that aren't from the App Store or signed by Apple. To allow it,
-     open Terminal in this folder and run:
+     the first time, open Terminal in this folder and run:
          xattr -dr com.apple.quarantine .
          ./AuctionAvatar
-     Leave the Terminal window open while you play.
+     A window opens; leave it open while you play. After the first time you can
+     double-click AuctionAvatar in Finder instead. A Terminal window opens alongside it;
+     leave that open too.
   2. Start WoW (or restart it if it was already open).
 
-The app installs the addon into WoW for you, downloads new prices every few minutes,
+The window shows what the app is doing: your WoW folder, when prices were last
+downloaded, and your last uploaded scan. When it says new prices were downloaded,
+type /reload in game to load them.
+
+The app installs the addon into WoW for you, downloads new prices every minute,
 and uploads your own Auction House scans. It also keeps itself and the addon up to date:
 when there's a new version it updates and restarts on its own. Type /reload in game
 afterwards. To turn updates off, set "auto_update" to false in config.json.
@@ -39,7 +45,7 @@ Source code
   The app isn't code-signed, so Windows and macOS warn about it. All of its code is
   public, so you can check what it does: https://github.com/funnygooberman/AuctionAvatar
 
-If the app can't find your WoW folder, open config.json in a text editor and set
-"wow_dir" to your game folder, e.g.
-  "C:\\Program Files (x86)\\World of Warcraft\\_forever_"
-  "/Applications/World of Warcraft/_forever_"
+If the app can't find your WoW folder, click "Choose..." in its window and pick your
+World of Warcraft folder. To change it later, click "Change...".
+
+If something goes wrong, AuctionAvatar.log in this folder has the app's full log.

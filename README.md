@@ -183,8 +183,10 @@ update.
 ## 3. Run the companion app (every user)
 
 Players download the zip for their system, unzip it, and run `AuctionAvatar.exe` on Windows or
-`AuctionAvatar` on Mac. On start, the app:
-1. finds the WoW folder, preferring `_forever_`;
+`AuctionAvatar` on Mac. It opens a small window (tkinter) showing its status, the WoW folder with
+a button to change it, the last price download and upload, and a log. The log is also written to
+`AuctionAvatar.log` next to the app. On start, the app:
+1. finds the WoW folder, preferring `_forever_`, or asks the player to choose it;
 2. checks for a newer version (see below);
 3. copies the bundled addon into `Interface/AddOns`, if it's missing or out of date;
 4. uploads the player's scans and downloads everyone's prices.
@@ -201,17 +203,19 @@ counted as website downloads on the dashboard. Players can turn this off with
 - `server_url`: your server.
 - `api_key`: the shared upload key.
 - `wow_dir`: empty means find it automatically. It searches the usual install folders on Windows,
-  and `/Applications/World of Warcraft` on Mac. Set it by hand if WoW is installed somewhere else.
+  and `/Applications/World of Warcraft` on Mac. If it isn't found, the window asks the player to
+  choose the folder, and saves it here.
 - `auto_update`: `true` (the default) to update automatically.
 
 If an upload is rate limited or the server is down, the app waits 10 minutes before trying
 again.
 
-It downloads new prices every 5 minutes and rewrites `Data.lua`. The addon loads that file on
+It downloads new prices every minute and rewrites `Data.lua`. The addon loads that file on
 login, or when you `/reload`.
 
 To run from source instead: `python companion/auction_avatar.py`, with `config.json` next to the
-script. It needs Python 3.9 or newer, standard library only.
+script. It needs Python 3.9 or newer, standard library only (with tkinter for the window). Add
+`--console` to run without the window.
 
 The apps aren't code-signed. Windows SmartScreen shows a warning, and on Mac players run
 `xattr -dr com.apple.quarantine .` in the app's folder once. The website explains both.

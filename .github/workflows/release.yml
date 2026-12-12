@@ -42,7 +42,17 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyinstaller
-      - run: pyinstaller --onefile --name AuctionAvatar companion/auction_avatar.py
+      # --windowed: the app shows its own window, with no console behind it
+      - run: pyinstaller --onefile --windowed --name AuctionAvatar companion/auction_avatar.py
+      - name: Check HTTPS and the window toolkit work in the packaged app
+        shell: pwsh
+        run: |
+          # A windowed app has no console, so the self-test writes its result to a file.
+          $out = Join-Path $PWD "self-test.txt"
+          Start-Process dist/AuctionAvatar.exe -ArgumentList "--self-test", "`"$out`"" -Wait
+          Get-Content $out
+          if (-not (Select-String -Path $out -Pattern "^https: ok" -Quiet)) { exit 1 }
+          if (-not (Select-String -Path $out -Pattern "^tcl: \d" -Quiet)) { exit 1 }
       - name: Zip
         shell: pwsh
         run: |
@@ -77,9 +87,11 @@ jobs:
       - run: pip install pyinstaller certifi
       # certifi: the bundled Python has no access to macOS's trusted certificates without it
       - run: pyinstaller --onefile --target-arch ${{ matrix.arch }} --collect-data certifi --name AuctionAvatar companion/auction_avatar.py
-      - name: Check HTTPS works in the packaged app
+      - name: Check HTTPS and the window toolkit work in the packaged app
         run: |
-          ./dist/AuctionAvatar --check-https | tee /dev/stderr | grep -q "certificates: certifi"
+          ./dist/AuctionAvatar --self-test self-test.txt
+          grep -q "^https: ok (certifi)" self-test.txt
+          grep -q "^tcl: [0-9]" self-test.txt
       - name: Check architecture
         run: file dist/AuctionAvatar | grep ${{ matrix.arch }}
       - name: Zip

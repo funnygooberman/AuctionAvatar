@@ -11,6 +11,9 @@ WoW addons can't use the internet, so this runs alongside the game and:
   * Updates itself: checks the server for a newer release at startup and every few hours, and
     if there is one, replaces this app and the bundled addon, then restarts.
 
+It shows a small window with its status, a log, and a button to choose the WoW folder. Without
+tkinter, or with --console, it runs in the terminal instead.
+
 Standard library only (the Mac build also bundles certifi for HTTPS certificates). Run:  python auction_avatar.py   (config.json next to this file)
 """
 
@@ -19,11 +22,13 @@ import gzip
 import json
 import os
 import platform
+import queue
 import re
 import shutil
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -32,9 +37,17 @@ import uuid
 import zipfile
 from datetime import datetime
 
+try:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+    import tkinter.font as tkfont
+except ImportError:  # no Tk: run in the terminal
+    tk = None
+
 BASE_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 STATE_PATH = os.path.join(BASE_DIR, "state.json")
+LOG_PATH = os.path.join(BASE_DIR, "AuctionAvatar.log")
 ADDON_NAME = "AuctionAvatar"
 APP_VERSION = "dev"  # replaced with the release tag by the build
 UPLOAD_RETRY_DELAY = 600  # seconds to wait after a failed or rate-limited upload
@@ -64,8 +77,52 @@ def make_ssl_context():
 SSL_CONTEXT, SSL_SOURCE = make_ssl_context()
 
 
+class FatalError(Exception):
+    """A problem the app can't carry on from, like a missing config.json or WoW folder."""
+
+
+_ui_queue = None  # set by the window; log lines and status changes go to it
+_log_lock = threading.Lock()
+
+
 def log(msg: str) -> None:
-    print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+    line = f"[{datetime.now():%H:%M:%S}] {msg}"
+    if sys.stdout:  # the windowed Windows app has no console
+        print(line, flush=True)
+    with _log_lock:
+        try:
+            with open(LOG_PATH, "a", encoding="utf-8") as f:
+                f.write(f"{datetime.now():%Y-%m-%d} {line}\n")
+        except OSError:
+            pass
+    if _ui_queue is not None:
+        _ui_queue.put(("log", line))
+
+
+def status(key: str, value) -> None:
+    """Tells the window about a change it shows, like the last upload. Ignored in the terminal."""
+    if _ui_queue is not None:
+        _ui_queue.put(("status", key, value))
+
+
+def trim_log() -> None:
+    """Keeps the log file small: past 1 MB the old one is set aside and a new one started."""
+    try:
+        if os.path.getsize(LOG_PATH) > 1_000_000:
+            os.replace(LOG_PATH, LOG_PATH + ".old")
+    except OSError:
+        pass
+
+
+def save_config(updates: dict) -> None:
+    """Changes only the given keys in config.json; the rest stays as the player left it."""
+    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        on_disk = json.load(f)
+    on_disk.update(updates)
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(on_disk, f, indent=2)
+    os.replace(tmp, CONFIG_PATH)
 
 
 WOW_FLAVORS = ["_forever_", "_classic_era_", "_anniversary_", "_classic_", "_retail_"]
@@ -94,6 +151,25 @@ def detect_wow_dir():
         if os.path.isdir(path):
             return path
     return None
+
+
+def looks_like_game_folder(path: str) -> bool:
+    return any(os.path.exists(os.path.join(path, n)) for n in ("Interface", "WTF")) or bool(
+        glob.glob(os.path.join(path, "Wow*.exe")) + glob.glob(os.path.join(path, "World of Warcraft*.app")))
+
+
+def resolve_wow_dir(path: str):
+    """Turns a folder the player picked into the game folder (like .../_classic_era_), or None.
+    Accepts the game folder itself, the World of Warcraft folder above it, or Interface/AddOns."""
+    path = os.path.normpath(path)
+    for _ in range(2):  # picked Interface or Interface/AddOns: go up to the game folder
+        if os.path.basename(path).lower() in ("addons", "interface"):
+            path = os.path.dirname(path)
+    flavors = [os.path.join(path, f) for f in WOW_FLAVORS if os.path.isdir(os.path.join(path, f))]
+    if flavors:  # the World of Warcraft folder: prefer the game with the addon installed
+        with_addon = [f for f in flavors if os.path.isdir(os.path.join(f, "Interface", "AddOns", ADDON_NAME))]
+        return (with_addon or flavors)[0]
+    return path if looks_like_game_folder(path) else None
 
 
 def bundled_addon_dir():
@@ -322,13 +398,7 @@ def follow_server_move(config: dict) -> None:
             return  # never move from HTTPS to plain HTTP
         if not http_json(f"{new}/health", timeout=20).get("ok"):
             return
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-            on_disk = json.load(f)  # only change server_url; keep the rest as the player left it
-        on_disk["server_url"] = new
-        tmp = CONFIG_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(on_disk, f, indent=2)
-        os.replace(tmp, CONFIG_PATH)
+        save_config({"server_url": new})
     except Exception:
         return
     config["server_url"] = new
@@ -357,21 +427,28 @@ def cleanup_after_update() -> None:
                 time.sleep(0.5)
 
 
-def check_for_update(server: str) -> None:
+def check_for_update(server: str, manual: bool = False) -> None:
     """If the server has a newer release, installs it and restarts. Returns if there's nothing to do
-    or the update failed (it's tried again later)."""
+    or the update failed (it's tried again later). manual: the player asked, so say what happened."""
     current = parse_version(APP_VERSION)
     if not (FROZEN and PLATFORM and current):
+        if manual:
+            log("Updates only work in the downloaded app.")
         return  # running from source, or a dev build
     try:
         latest_tag = http_json(f"{server}/api/downloads", timeout=20).get("version")
-    except Exception:
+    except Exception as e:
+        if manual:
+            log(f"Couldn't check for updates: {e}")
         return
     latest = parse_version(latest_tag)
     if not latest or latest <= current:
+        if manual:
+            log(f"You have the latest version ({APP_VERSION}).")
         return
 
     log(f"Updating Auction Avatar from {APP_VERSION} to {latest_tag}...")
+    status("update_note", f"Updating to {latest_tag}...")
     zip_path = os.path.join(BASE_DIR, ".update.zip")
     work = os.path.join(BASE_DIR, ".update")
     exe = os.path.join(BASE_DIR, EXE_NAME)
@@ -417,6 +494,7 @@ def check_for_update(server: str) -> None:
             os.replace(new_exe, exe)
     except Exception as e:
         log(f"Update failed: {e}. Trying again later.")
+        status("update_note", None)
         shutil.rmtree(work, ignore_errors=True)
         try:
             os.remove(zip_path)
@@ -437,9 +515,10 @@ def restart(exe: str) -> None:
     env = os.environ.copy()
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # the new app must unpack itself, not reuse our files
     env.pop("_MEIPASS2", None)
-    sys.stdout.flush()
+    if sys.stdout:
+        sys.stdout.flush()
     if sys.platform == "win32":
-        subprocess.Popen([exe], cwd=BASE_DIR, env=env)  # shares this console window
+        subprocess.Popen([exe], cwd=BASE_DIR, env=env)  # the new app opens its own window
         os._exit(0)
     os.execve(exe, [exe], env)  # macOS: replace this process, keeping the Terminal window
 
@@ -447,7 +526,9 @@ def restart(exe: str) -> None:
 # --------------------------------------------------------------------------- App
 
 class Companion:
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, stop=None):
+        self.stop = stop or threading.Event()  # set to end run(), e.g. when the WoW folder changes
+        self.update_now = threading.Event()   # set by the window's "Check for updates" button
         self.wow_dir = config["wow_dir"]
         self.server = config["server_url"].rstrip("/")
         self.api_key = config.get("api_key", "").strip()
@@ -533,6 +614,7 @@ class Companion:
                     self.state["uploaded"][realm_key] = scanned_at
                     self.save_state()
                     log(f"Uploaded scan for {realm_key}: {res.get('items')} items")
+                    status("upload", {"realm": realm_key, "items": res.get("items"), "at": time.time()})
                     self.next_download = 0.0  # fetch the merged prices right away
                 except urllib.error.HTTPError as e:
                     detail = e.read().decode(errors="replace")
@@ -544,6 +626,7 @@ class Companion:
                         return
                     # Rejected (bad key, invalid or too old scan): don't retry this scan.
                     log(f"Upload rejected for {realm_key}: HTTP {e.code} {detail}")
+                    status("upload", {"realm": realm_key, "error": "rejected by the server", "at": time.time()})
                     self.state["uploaded"][realm_key] = scanned_at
                     self.save_state()
                 except Exception as e:
@@ -560,18 +643,22 @@ class Companion:
             res = http_json(f"{self.server}/api/prices?since={since}")
         except Exception as e:
             log(f"Download failed: {e}")
+            status("offline", str(e))
             return
+        status("offline", None)
+        status("checked_at", time.time())
         if res.get("realms") is None:
             return  # unchanged
         self.write_data_lua(res)
         self.state["version"] = res["version"]
         self.save_state()
         log(f"Downloaded prices for {len(res['realms'])} ruleset(s). /reload in game to load them.")
+        status("prices", {"at": time.time(), "rulesets": len(res["realms"])})
 
     def write_data_lua(self, res: dict) -> None:
         if not os.path.isdir(os.path.dirname(self.data_lua)):
-            raise SystemExit(f"Addon folder not found: {os.path.dirname(self.data_lua)}\n"
-                             f"Check wow_dir in config.json and that the addon is installed.")
+            raise FatalError(f"Addon folder not found: {os.path.dirname(self.data_lua)}\n"
+                             f"Choose your WoW folder again, or check wow_dir in config.json.")
         lines = [
             f"-- Generated by the Auction Avatar companion app at {datetime.now():%Y-%m-%d %H:%M:%S}.",
             "-- Do not edit; it is overwritten.",
@@ -594,60 +681,406 @@ class Companion:
         log(f"Version: {APP_VERSION}" + ("" if self.auto_update else " (automatic updates off)"))
         log("Uploading: " + ("enabled" if self.api_key else "disabled (no api_key; download only)"))
         log("Sends anonymous usage data (random ID, app version, OS, rulesets played). See README.txt.")
-        while True:
-            self.check_uploads()
-            if time.time() >= self.next_download:
-                self.download()
-                self.next_download = time.time() + self.download_interval
-            if self.auto_update and time.time() >= self.next_update_check:
-                self.next_update_check = time.time() + UPDATE_CHECK_INTERVAL
-                check_for_update(self.server)
-            time.sleep(self.check_interval)
+        while not self.stop.is_set():
+            try:
+                self.check_uploads()
+                if time.time() >= self.next_download:
+                    self.download()
+                    self.next_download = time.time() + self.download_interval
+                manual = self.update_now.is_set()
+                if manual or (self.auto_update and time.time() >= self.next_update_check):
+                    self.update_now.clear()
+                    self.next_update_check = time.time() + UPDATE_CHECK_INTERVAL
+                    check_for_update(self.server, manual=manual)
+            except FatalError:
+                raise
+            except Exception as e:  # keep running; the next round may work
+                log(f"Unexpected error: {e!r}")
+            self.stop.wait(self.check_interval)
 
 
-def main() -> None:
-    if "--check-https" in sys.argv:  # used by the build to make sure HTTPS works in the packaged app
-        with urllib.request.urlopen("https://github.com", timeout=30, context=SSL_CONTEXT) as resp:
-            print(f"HTTPS OK ({resp.status}), certificates: {SSL_SOURCE}")
-        return
+def load_config() -> dict:
     if not os.path.exists(CONFIG_PATH):
-        raise SystemExit(f"Missing {CONFIG_PATH}.\n"
+        raise FatalError(f"Missing {CONFIG_PATH}.\n"
                          f"Download Auction Avatar again from the website; the download includes it.")
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-        config = json.load(f)
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            config = json.load(f)
+    except ValueError as e:
+        raise FatalError(f"config.json isn't valid ({e}). Download Auction Avatar again from the website.")
     if not config.get("server_url"):
-        raise SystemExit("config.json has no server_url.")
-    if not config.get("wow_dir"):
-        found = detect_wow_dir()
-        if not found:
-            raise SystemExit("Couldn't find your World of Warcraft folder.\n"
-                             "Open config.json in a text editor and set wow_dir to your game folder, e.g.\n"
-                             r"  C:\\Program Files (x86)\\World of Warcraft\\_forever_" "\n"
-                             "  /Applications/World of Warcraft/_forever_")
-        config["wow_dir"] = found
-    if not os.path.isdir(config["wow_dir"]):
-        raise SystemExit(f"WoW folder not found: {config['wow_dir']}\nCheck wow_dir in config.json.")
+        raise FatalError("config.json has no server_url. Download Auction Avatar again from the website.")
+    return config
 
+
+def run_services(config: dict, stop: threading.Event, register=None) -> None:
+    """Everything the app does once it knows the WoW folder; returns when stop is set."""
     cleanup_after_update()
     follow_server_move(config)
+    status("server", config["server_url"].rstrip("/"))
     if config.get("auto_update", True) is not False:
         check_for_update(config["server_url"].rstrip("/"))  # restarts the app if it updated
-
+    if stop.is_set():
+        return
     if install_addon(config["wow_dir"]):
         log(f"Installed the Auction Avatar addon into {os.path.join(config['wow_dir'], 'Interface', 'AddOns')}")
         log("If WoW is open, restart it so the addon shows up.")
+    companion = Companion(config, stop)
+    if register:
+        register(companion)
+    companion.run()
+
+
+def run_console() -> None:
     try:
-        Companion(config).run()
+        config = load_config()
+        if not config.get("wow_dir"):
+            found = detect_wow_dir()
+            if not found:
+                raise FatalError("Couldn't find your World of Warcraft folder.\n"
+                                 "Open config.json in a text editor and set wow_dir to your game folder, e.g.\n"
+                                 r"  C:\\Program Files (x86)\\World of Warcraft\\_forever_" "\n"
+                                 "  /Applications/World of Warcraft/_forever_")
+            config["wow_dir"] = found
+        if not os.path.isdir(config["wow_dir"]):
+            raise FatalError(f"WoW folder not found: {config['wow_dir']}\nCheck wow_dir in config.json.")
+        run_services(config, threading.Event())
     except KeyboardInterrupt:
         pass
+    except FatalError as e:
+        print(e, file=sys.stderr)
+        if FROZEN and sys.stdin:
+            input("\nPress Enter to close...")
+        sys.exit(1)
+
+
+def self_test(out_path) -> None:
+    """Used by the build: checks HTTPS and Tk work in the packaged app. The windowed Windows app
+    has no console, so the result can go to a file."""
+    lines = []
+    try:
+        with urllib.request.urlopen("https://github.com", timeout=30, context=SSL_CONTEXT) as resp:
+            lines.append(f"https: ok ({SSL_SOURCE}) {resp.status}")
+    except Exception as e:
+        lines.append(f"https: FAILED {e!r}")
+    try:
+        lines.append(f"tcl: {tk.Tcl().eval('info patchlevel')}" if tk else "tcl: FAILED tkinter missing")
+    except Exception as e:
+        lines.append(f"tcl: FAILED {e!r}")
+    text = "\n".join(lines) + "\n"
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(text)
+    if sys.stdout:
+        print(text, end="", flush=True)
+
+
+# --------------------------------------------------------------------------- Window
+
+def ago(ts: float) -> str:
+    s = max(0, time.time() - ts)
+    if s < 10:
+        return "just now"
+    if s < 60:
+        return f"{int(s)} seconds ago"
+    if s < 3600:
+        m = int(s // 60)
+        return f"{m} minute{'s' if m != 1 else ''} ago"
+    return f"at {datetime.fromtimestamp(ts):%H:%M}"
+
+
+def open_folder(path: str) -> None:
+    if sys.platform == "win32":
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
+
+
+class AppWindow:
+    """The app's window. The syncing runs on a worker thread; it sends log lines and status changes
+    through a queue, which the window reads a few times a second (Tk isn't thread-safe)."""
+
+    def __init__(self, root):
+        global _ui_queue
+        self.root = root
+        self.queue = queue.Queue()
+        _ui_queue = self.queue
+        self.info = {}          # latest status values from the worker
+        self.config = None
+        self.companion = None
+        self.stop = None
+        self.started_at = time.time()
+
+        root.title("Auction Avatar")
+        root.minsize(560, 460)
+        root.protocol("WM_DELETE_WINDOW", self.quit)
+
+        base = tkfont.nametofont("TkDefaultFont")
+        title_font = base.copy()
+        title_font.configure(size=base.cget("size") + 6, weight="bold")
+        bold = base.copy()
+        bold.configure(weight="bold")
+        self.fonts = (title_font, bold)  # keep references, or Tk drops the fonts
+        style = ttk.Style()
+        style.configure("Muted.TLabel", foreground="#666666")
+        style.configure("Hint.TLabel", foreground="#1a6fc9", font=bold)
+
+        outer = ttk.Frame(root, padding=16)
+        outer.pack(fill="both", expand=True)
+
+        head = ttk.Frame(outer)
+        head.pack(fill="x")
+        ttk.Label(head, text="Auction Avatar", font=title_font).pack(side="left")
+        ttk.Label(head, text=f"Version {APP_VERSION}", style="Muted.TLabel").pack(side="right")
+
+        grid = ttk.Frame(outer, padding=(0, 12, 0, 4))
+        grid.pack(fill="x")
+        grid.columnconfigure(1, weight=1)
+        self.vars = {}
+
+        def row(r, key, label):
+            ttk.Label(grid, text=label, font=bold).grid(row=r, column=0, sticky="nw", padx=(0, 14), pady=3)
+            self.vars[key] = tk.StringVar(value="")
+            value = ttk.Label(grid, textvariable=self.vars[key], wraplength=360, justify="left")
+            value.grid(row=r, column=1, sticky="w", pady=3)
+            return value
+
+        status_cell = ttk.Frame(grid)
+        ttk.Label(grid, text="Status", font=bold).grid(row=0, column=0, sticky="nw", padx=(0, 14), pady=3)
+        status_cell.grid(row=0, column=1, sticky="w", pady=3)
+        self.dot = tk.Label(status_cell, text="\u25cf", fg="#999999")
+        self.dot.pack(side="left", anchor="n")
+        self.vars["state"] = tk.StringVar(value="Starting...")
+        ttk.Label(status_cell, textvariable=self.vars["state"], wraplength=340,
+                  justify="left").pack(side="left", padx=(4, 0))
+
+        row(1, "wow", "WoW folder")
+        self.choose_btn = ttk.Button(grid, text="Change...", command=self.choose_folder)
+        self.choose_btn.grid(row=1, column=2, sticky="e", padx=(8, 0))
+        row(2, "prices", "Prices")
+        row(3, "scans", "Your scans")
+        row(4, "updates", "Updates")
+        self.update_btn = ttk.Button(grid, text="Check now", command=self.check_updates, state="disabled")
+        self.update_btn.grid(row=4, column=2, sticky="e", padx=(8, 0))
+
+        self.hint = ttk.Label(outer, text="", style="Hint.TLabel")
+        self.hint.pack(fill="x", pady=(2, 8))
+
+        actions = ttk.Frame(outer)
+        actions.pack(fill="x", pady=(0, 8))
+        ttk.Button(actions, text="Open addon folder", command=self.open_addon_folder).pack(side="left")
+        ttk.Button(actions, text="Open app folder", command=lambda: open_folder(BASE_DIR)).pack(side="left", padx=8)
+
+        # Packed before the log, so a small window shrinks the log rather than hiding this line.
+        ttk.Label(outer, text="Keep this window open while you play. Closing it stops price updates.",
+                  style="Muted.TLabel").pack(side="bottom", fill="x", pady=(8, 0))
+
+        log_frame = ttk.Frame(outer)
+        log_frame.pack(fill="both", expand=True)
+        self.log_text = tk.Text(log_frame, height=9, width=70, wrap="word", state="disabled", relief="solid",
+                                borderwidth=1, font=base, padx=6, pady=4)
+        scroll = ttk.Scrollbar(log_frame, command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.log_text.pack(side="left", fill="both", expand=True)
+
+        root.after(50, self.start)
+        root.after(200, self.poll)
+
+    # ---- worker
+    def start(self) -> None:
+        log(f"Auction Avatar {APP_VERSION} starting.")
+        try:
+            self.config = load_config()
+        except FatalError as e:
+            self.fail(str(e))
+            self.choose_btn.configure(state="disabled")
+            return
+        wow = self.config.get("wow_dir") or detect_wow_dir()
+        if not wow or not os.path.isdir(wow):
+            self.need_folder("Couldn't find World of Warcraft." if not wow else f"WoW folder not found: {wow}.")
+            return
+        self.config["wow_dir"] = wow
+        self.launch()
+
+    def launch(self) -> None:
+        self.info.pop("error", None)
+        self.choose_btn.configure(text="Change...")
+        self.stop = threading.Event()
+        self.companion = None
+        config, stop = dict(self.config), self.stop
+
+        def work():
+            try:
+                # Only the current sync counts; an old one being replaced may still be finishing.
+                run_services(config, stop, register=lambda c: stop is self.stop and setattr(self, "companion", c))
+            except FatalError as e:
+                log(str(e))
+                status("error", str(e))
+            except Exception as e:
+                log(f"Unexpected error: {e!r}")
+                status("error", f"Unexpected error: {e}")
+
+        threading.Thread(target=work, daemon=True, name="sync").start()
+
+    def fail(self, message: str) -> None:
+        log(message)
+        self.info["error"] = message
+        self.refresh()
+
+    def need_folder(self, message: str) -> None:
+        log(message + " Click Choose... to pick your game folder.")
+        self.info["error"] = message + " Click Choose... and pick your World of Warcraft folder."
+        self.choose_btn.configure(text="Choose...")
+        self.refresh()
+
+    # ---- buttons
+    def choose_folder(self) -> None:
+        start = (self.config or {}).get("wow_dir") or ("/Applications" if sys.platform == "darwin" else "C:\\")
+        picked = filedialog.askdirectory(parent=self.root, title="Choose your World of Warcraft folder",
+                                         initialdir=start if os.path.isdir(start) else None, mustexist=True)
+        if not picked:
+            return
+        wow = resolve_wow_dir(picked)
+        if not wow:
+            messagebox.showerror("Not a WoW folder", "That doesn't look like a World of Warcraft folder.\n\n"
+                                 "Pick the folder WoW is installed in, like World of Warcraft or _classic_era_ "
+                                 "inside it.", parent=self.root)
+            return
+        try:
+            save_config({"wow_dir": wow})
+        except (OSError, ValueError) as e:
+            messagebox.showerror("Couldn't save", f"Couldn't save config.json: {e}", parent=self.root)
+            return
+        log(f"WoW folder set to {wow}")
+        if self.stop:
+            self.stop.set()  # the old sync ends at its next pause
+        self.config["wow_dir"] = wow
+        self.launch()
+
+    def check_updates(self) -> None:
+        if self.companion:
+            log("Checking for updates...")
+            self.companion.update_now.set()
+
+    def open_addon_folder(self) -> None:
+        wow = (self.config or {}).get("wow_dir")
+        path = wow and os.path.join(wow, "Interface", "AddOns", ADDON_NAME)
+        if path and os.path.isdir(path):
+            open_folder(path)
+        else:
+            messagebox.showinfo("Not installed yet", "The addon isn't installed yet. Choose your WoW folder first.",
+                                parent=self.root)
+
+    def quit(self) -> None:
+        if self.stop:
+            self.stop.set()
+        self.root.destroy()
+
+    # ---- display
+    def poll(self) -> None:
+        lines = []
+        try:
+            while True:
+                item = self.queue.get_nowait()
+                if item[0] == "log":
+                    lines.append(item[1])
+                else:
+                    self.info[item[1]] = item[2]
+        except queue.Empty:
+            pass
+        if lines:
+            self.log_text.configure(state="normal")
+            self.log_text.insert("end", "\n".join(lines) + "\n")
+            excess = int(self.log_text.index("end-1c").split(".")[0]) - 500
+            if excess > 0:
+                self.log_text.delete("1.0", f"{excess}.0")
+            self.log_text.configure(state="disabled")
+            self.log_text.see("end")
+        self.refresh()
+        self.root.after(250, self.poll)
+
+    def refresh(self) -> None:
+        i = self.info
+        if i.get("error"):
+            color, state = "#d13438", i["error"]
+        elif self.companion is None:
+            color, state = "#999999", "Starting..."
+        elif i.get("offline"):
+            color, state = "#e8a317", "Can't reach the price server. Retrying every minute."
+        else:
+            server = urllib.parse.urlsplit(i.get("server", "")).netloc or "the price server"
+            color, state = "#2e9e4f", f"Running. Connected to {server}."
+        self.dot.configure(fg=color)
+        self.vars["state"].set(state)
+        self.update_btn.configure(state="normal" if self.companion else "disabled")
+
+        wow = (self.config or {}).get("wow_dir")
+        self.vars["wow"].set(os.path.normpath(wow) if wow else "Not set")
+
+        prices = i.get("prices")
+        if prices:
+            text = f"Downloaded {ago(prices['at'])} for {prices['rulesets']} ruleset" + (
+                "s" if prices["rulesets"] != 1 else "") + "."
+            if i.get("checked_at") and i["checked_at"] - prices["at"] > 5:
+                text += f" Checked again {ago(i['checked_at'])}."
+        elif i.get("checked_at"):
+            text = f"Up to date. Checked {ago(i['checked_at'])}."
+        else:
+            text = "Not checked yet."
+        self.vars["prices"].set(text)
+        self.hint.configure(text="New prices downloaded: type /reload in game to load them."
+                            if prices and prices["at"] > self.started_at + 5 else "")
+
+        up = i.get("upload")
+        if up and up.get("error"):
+            self.vars["scans"].set(f"Scan for {up['realm']} {up['error']} ({ago(up['at'])}). See the log below.")
+        elif up:
+            items = f"{up['items']:,} items" if isinstance(up.get("items"), int) else "done"
+            self.vars["scans"].set(f"Uploaded {up['realm']} ({items}) {ago(up['at'])}.")
+        else:
+            self.vars["scans"].set("None yet. In game, run a Full Scan at the Auction House, then click Upload.")
+
+        auto = (self.config or {}).get("auto_update", True) is not False
+        self.vars["updates"].set(i.get("update_note") or (
+            "Automatic. The app updates itself and restarts." if auto else "Automatic updates are off."))
+
+
+def run_gui() -> bool:
+    """Runs the window until it's closed. False if it couldn't open (no display, or Tk broken)."""
+    if sys.platform == "win32":
+        try:  # sharp text on high-DPI screens
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+    try:
+        root = tk.Tk()
+    except tk.TclError as e:
+        log(f"Couldn't open the window ({e}); running in the terminal instead.")
+        return False
+    AppWindow(root)
+    root.mainloop()
+    return True
+
+
+def main() -> None:
+    if "--self-test" in sys.argv:
+        idx = sys.argv.index("--self-test")
+        self_test(sys.argv[idx + 1] if idx + 1 < len(sys.argv) else None)
+        return
+    if "--check-https" in sys.argv:  # older builds' check; kept for compatibility
+        self_test(None)
+        return
+    trim_log()
+    if tk is None or "--console" in sys.argv:
+        run_console()
+        return
+    if not run_gui():
+        run_console()
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except SystemExit as e:
-        if e.code not in (None, 0):
-            print(e.code if isinstance(e.code, str) else f"Exited with code {e.code}", file=sys.stderr)
-            if getattr(sys, "frozen", False):
-                input("\nPress Enter to close...")
-            sys.exit(1)
+    main()

@@ -2,6 +2,7 @@ server/.env
 server/data/
 companion/config.json
 companion/state.json
+companion/AuctionAvatar.log*
 __pycache__/
 dist/
 build/
