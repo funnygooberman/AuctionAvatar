@@ -1,0 +1,103 @@
+/* Shared by the price search and the market page: item icons, money, trend lines and the
+   item panel with its charts. Pages define the base colors (--bg, --text, ...). */
+:root {
+  --gold: #a16207; --silver: #71717a; --copper: #b45309;
+  --q0: #71717a; --q1: #18181b; --q2: #15803d; --q3: #0369a1; --q4: #7e22ce; --q5: #c2410c; --q6: #a16207; --q7: #0e7490;
+  /* chart colors: validated as a set against the page surfaces */
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894;
+  --grid: #e7e7e7; --axis: #c2c2c2;
+  --up: #006c10; --down: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gold: #facc15; --silver: #d4d4d8; --copper: #e0915a;
+    --q0: #9d9d9d; --q1: #fafafa; --q2: #1eff00; --q3: #3d9bff; --q4: #b46bf5; --q5: #ff8000; --q6: #e6cc80; --q7: #00ccff;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+    --grid: #26262b; --axis: #474747;
+    --up: #53c556; --down: #eb6263;
+  }
+}
+
+.q0 { color: var(--q0); } .q1 { color: var(--q1); } .q2 { color: var(--q2); } .q3 { color: var(--q3); }
+.q4 { color: var(--q4); } .q5 { color: var(--q5); } .q6 { color: var(--q6); } .q7 { color: var(--q7); }
+.coin { margin-left: 4px; white-space: nowrap; }
+.coin:first-child { margin-left: 0; }
+.coin i { font-style: normal; font-size: 0.75em; font-weight: 650; margin-left: 1px; }
+.coin.g i { color: var(--gold); } .coin.s i { color: var(--silver); } .coin.c i { color: var(--copper); }
+.money { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Item icons: the in-game square, bordered in the item's quality color */
+.item-icon {
+  flex: none; display: block; width: 28px; height: 28px; border-radius: 6px; object-fit: cover;
+  border: 1px solid color-mix(in srgb, currentColor 55%, transparent); background: #1c1c22;
+}
+.item-icon.lg { width: 52px; height: 52px; border-radius: 9px; border-width: 2px; }
+
+.delta { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
+.delta::before { content: ""; border: 4.5px solid transparent; }
+.delta.up::before { border-bottom: 6px solid var(--up); border-top-width: 0; margin-top: -1px; }
+.delta.down::before { border-top: 6px solid var(--down); border-bottom-width: 0; margin-bottom: -1px; }
+.delta.flat::before { display: none; }
+
+.spark { display: block; flex: none; overflow: visible; }
+.spark path { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.spark circle { fill: var(--accent); }
+
+/* Item panel */
+dialog.item-panel {
+  width: min(720px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 0; overflow: auto;
+  border: 1px solid var(--border); border-radius: 16px; background: var(--bg); color: var(--text);
+  box-shadow: 0 30px 80px rgba(0,0,0,.35);
+}
+dialog.item-panel::backdrop { background: rgba(9, 9, 11, .55); backdrop-filter: blur(2px); }
+.ip-body { padding: 24px; }
+.ip-head { display: flex; gap: 16px; align-items: center; padding-right: 36px; }
+.ip-name { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin: 0; }
+.ip-sub { color: var(--muted); font-size: 14px; margin-top: 2px; }
+.ip-close {
+  position: absolute; top: 14px; right: 14px; width: 34px; height: 34px; border-radius: 9px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 20px; line-height: 1;
+}
+.ip-close:hover { color: var(--text); background: var(--surface); }
+.ip-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 20px 0; }
+.ip-stat { padding: 12px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); min-width: 0; }
+.ip-stat > span { display: block; font-size: 12px; color: var(--muted); }
+.ip-stat b { display: block; font-size: 16px; font-weight: 650; margin-top: 2px; }
+.ip-section { font-size: 13px; font-weight: 650; margin: 18px 0 6px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); font-weight: 500; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 2px; border-radius: 2px; display: inline-block; }
+.chart { position: relative; outline: none; touch-action: pan-y; }
+.chart:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 4px; border-radius: 6px; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { fill: var(--muted); font-size: 11px; font-family: inherit; font-variant-numeric: tabular-nums; }
+.chart .gridline { stroke: var(--grid); stroke-width: 1; }
+.chart .baseline { stroke: var(--axis); stroke-width: 1; }
+.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { stroke: var(--bg); stroke-width: 2; }
+.chart .cross { stroke: var(--muted); stroke-width: 1; }
+.chart .bar { fill: var(--series-3); }
+.chart .bar.on { fill: color-mix(in srgb, var(--series-3) 75%, var(--text)); }
+.tip {
+  position: absolute; z-index: 2; pointer-events: none; min-width: 150px; padding: 9px 11px; border-radius: 10px;
+  background: var(--bg); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.18); font-size: 12px;
+}
+.tip .tip-day { color: var(--muted); margin-bottom: 4px; }
+.tip .tip-row { display: flex; align-items: center; gap: 8px; }
+.tip .tip-row i { width: 12px; height: 2px; border-radius: 2px; flex: none; }
+.tip .tip-row b { font-weight: 650; }
+.tip .tip-row span { color: var(--muted); margin-left: auto; padding-left: 10px; }
+.ip-note { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+.ip-table { margin-top: 16px; font-size: 13px; }
+.ip-table summary { cursor: pointer; color: var(--muted); }
+.ip-table table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.ip-table th, .ip-table td { padding: 6px 8px; text-align: right; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.ip-table th { font-weight: 600; color: var(--muted); font-size: 12px; border-top: 0; }
+.ip-table th:first-child, .ip-table td:first-child { text-align: left; }
+.ip-links { display: flex; gap: 16px; margin-top: 18px; font-size: 13px; }
+.ip-links a { color: var(--muted); }
+.ip-links a:hover { color: var(--text); }
+@media (max-width: 600px) {
+  .ip-body { padding: 18px; }
+  .ip-stats { grid-template-columns: repeat(2, 1fr); }
+}

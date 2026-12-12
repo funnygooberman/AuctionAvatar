@@ -5,6 +5,10 @@ GET  /api/prices         latest prices for all realms (?since=<version> to skip 
 GET  /api/realms         summary per ruleset (items, newest scan)
 GET  /api/items          search one ruleset's prices (?ruleset=&q=&sort=&dir=&limit=&offset=)
 GET  /prices             price search page
+GET  /api/market         one ruleset's market: price and supply changes, deals, vendor flips (?ruleset=&cat=)
+GET  /api/item           one item's info, price and daily history (?ruleset=&id=)
+GET  /market             market page
+GET  /icons/{name}.jpg   item icons (looked up on Wowhead in the background and kept)
 GET  /api/downloads      files available in DOWNLOADS_DIR
 GET  /download/{platform}  windows|mac: complete bundle with config.json added
 GET  /config.json        companion config for this server
@@ -54,6 +58,14 @@ PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 NEW_INSTALLS_PER_IP_PER_DAY = int(os.environ.get("NEW_INSTALLS_PER_IP_PER_DAY", "5"))
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+# Daily price snapshots for the market page's charts and price changes are kept this long.
+HISTORY_DAYS = int(os.environ.get("HISTORY_DAYS", "90"))
+# Item icons, categories and vendor prices are looked up on Wowhead, one item at a time, and
+# kept. Set ITEM_INFO_URL empty to turn the lookups off.
+ITEM_INFO_URL = os.environ.get("ITEM_INFO_URL", "https://www.wowhead.com/classic/item={id}&xml")
+ICON_URL = os.environ.get("ICON_URL", "https://wow.zamimg.com/images/wow/icons/large/{icon}.jpg")
+ICON_DIR = os.environ.get("ICON_DIR") or os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "icons")
+ITEM_INFO_DELAY = float(os.environ.get("ITEM_INFO_DELAY", "1.0"))  # seconds between lookups
 
 # id:min:qty:seen, optionally followed by :median:max (unit prices in copper)
 ENTRY_RE = re.compile(r"(\d+):(\d+):(\d+):(\d+)(?::(\d+):(\d+))?")
@@ -153,8 +165,34 @@ def init_db() -> None:
                 quality    INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             );
+            -- One snapshot per ruleset, day (days since 1970, UTC) and item: the day's last scan.
+            CREATE TABLE IF NOT EXISTS price_history (
+                realm_key     TEXT    NOT NULL,
+                day           INTEGER NOT NULL,
+                item_id       INTEGER NOT NULL,
+                min_buyout    INTEGER NOT NULL,
+                median_buyout INTEGER,
+                quantity      INTEGER NOT NULL,
+                PRIMARY KEY (realm_key, day, item_id)
+            );
+            CREATE INDEX IF NOT EXISTS price_history_item ON price_history (realm_key, item_id, day);
+            -- Totals of each day's snapshot, per ruleset.
+            CREATE TABLE IF NOT EXISTS history_days (
+                realm_key TEXT    NOT NULL,
+                day       INTEGER NOT NULL,
+                items     INTEGER NOT NULL,
+                listings  INTEGER NOT NULL,
+                value     INTEGER NOT NULL,
+                PRIMARY KEY (realm_key, day)
+            );
             """
         )
+        item_cols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
+        for col, kind in [("icon", "TEXT"), ("class_id", "INTEGER"), ("class_name", "TEXT"),
+                          ("subclass_name", "TEXT"), ("item_level", "INTEGER"), ("vendor_price", "INTEGER"),
+                          ("info_at", "INTEGER"), ("info_ok", "INTEGER")]:
+            if col not in item_cols:
+                conn.execute(f"ALTER TABLE items ADD COLUMN {col} {kind}")
         cols = {r[1] for r in conn.execute("PRAGMA table_info(scans)")}
         if "uploader" not in cols:
             conn.execute("ALTER TABLE scans ADD COLUMN uploader TEXT")
@@ -265,6 +303,11 @@ def apple_touch_icon():
 @app.get("/prices", include_in_schema=False)
 def prices_page():
     return FileResponse(os.path.join(STATIC_DIR, "prices.html"))
+
+
+@app.get("/market", include_in_schema=False)
+def market_page():
+    return FileResponse(os.path.join(STATIC_DIR, "market.html"))
 
 
 @app.get("/config.json", include_in_schema=False)
@@ -482,6 +525,8 @@ def store_scan(scan: ScanUpload, ip: str, trusted: bool, x_install_id: str) -> d
                 "DELETE FROM prices WHERE realm_key = ? AND item_id NOT IN (SELECT item_id FROM scan_items)",
                 (scan.realm_key,),
             ).rowcount
+        if current:
+            record_history(conn, scan.realm_key, scanned_at // 86400, rows, full)
         if names:
             conn.executemany(
                 "INSERT INTO items (item_id, name, quality, updated_at) VALUES (?, ?, ?, ?) "
@@ -499,11 +544,34 @@ def store_scan(scan: ScanUpload, ip: str, trusted: bool, x_install_id: str) -> d
     return {"ok": True, "items": len(rows), "removed": removed, "current": current, "full": full}
 
 
+def record_history(conn: sqlite3.Connection, realm_key: str, day: int, rows: list, full: bool) -> None:
+    """Makes this scan the day's snapshot for its items. After a full scan, items it didn't see
+    are dropped from the day's snapshot too: they sold or expired."""
+    conn.executemany(
+        "INSERT INTO price_history (realm_key, day, item_id, min_buyout, median_buyout, quantity) "
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (realm_key, day, item_id) DO UPDATE SET "
+        "min_buyout = excluded.min_buyout, median_buyout = excluded.median_buyout, quantity = excluded.quantity",
+        [(realm_key, day, r[1], r[2], r[5], r[3]) for r in rows],
+    )
+    if full:
+        conn.execute("DELETE FROM price_history WHERE realm_key = ? AND day = ? "
+                     "AND item_id NOT IN (SELECT item_id FROM scan_items)", (realm_key, day))
+    conn.execute(
+        "INSERT OR REPLACE INTO history_days (realm_key, day, items, listings, value) "
+        "SELECT ?, ?, COUNT(*), COALESCE(SUM(quantity), 0), "
+        "COALESCE(SUM(COALESCE(median_buyout, min_buyout) * quantity), 0) "
+        "FROM price_history WHERE realm_key = ? AND day = ?", (realm_key, day, realm_key, day))
+
+
 def cleanup_old_prices() -> int:
-    """Deletes prices not seen in a scan for MAX_AGE_DAYS (they're already hidden everywhere).
-    Item names and the upload log are kept."""
-    cutoff = int(time.time()) - MAX_AGE_DAYS * 86400
+    """Deletes prices not seen in a scan for MAX_AGE_DAYS (they're already hidden everywhere), and
+    price history older than HISTORY_DAYS. Item names and the upload log are kept."""
+    now = int(time.time())
+    cutoff = now - MAX_AGE_DAYS * 86400
+    oldest_day = now // 86400 - HISTORY_DAYS
     with _write_lock, closing(connect()) as conn, conn:
+        conn.execute("DELETE FROM price_history WHERE day < ?", (oldest_day,))
+        conn.execute("DELETE FROM history_days WHERE day < ?", (oldest_day,))
         return conn.execute("DELETE FROM prices WHERE seen_at < ?", (cutoff,)).rowcount
 
 
@@ -623,12 +691,374 @@ def search_items(ruleset: str, q: str = "", sort: str = "name", dir: str = "asc"
         total = conn.execute("SELECT COUNT(*) " + base, args).fetchone()[0]
         rows = conn.execute(
             "SELECT p.item_id, i.name, i.quality, p.min_buyout, p.median_buyout, p.max_buyout, "
-            f"p.quantity, p.seen_at {base} ORDER BY {order} IS NULL, {order} {direction}, p.item_id "
+            f"p.quantity, p.seen_at, i.icon {base} ORDER BY {order} IS NULL, {order} {direction}, p.item_id "
             "LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
     return {
         "total": total,
         "items": [{"id": r[0], "name": r[1], "quality": r[2], "min": r[3], "median": r[4],
-                   "max": r[5], "qty": r[6], "seen": r[7]} for r in rows],
+                   "max": r[5], "qty": r[6], "seen": r[7], "icon": r[8]} for r in rows],
+    }
+
+
+# --------------------------------------------------------------------------- item info (icons)
+
+ICON_RE = re.compile(r"^[a-z0-9_\-]{1,100}$")
+_info_version = 0           # bumped when item info arrives, so cached market pages pick it up
+_icon_lock = threading.Lock()
+_icon_failed: dict[str, float] = {}
+
+
+class _Backoff(Exception):
+    pass
+
+
+def _http_get(url: str, limit: int) -> bytes:
+    import urllib.error
+    import urllib.request
+    agent = "AuctionAvatar/1.0" + (f" (+{PUBLIC_URL})" if PUBLIC_URL else "")
+    req = urllib.request.Request(url, headers={"User-Agent": agent})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as res:
+            return res.read(limit)
+    except urllib.error.HTTPError as e:
+        if e.code == 429 or e.code >= 500:
+            raise _Backoff(f"HTTP {e.code}") from e
+        raise
+
+
+def parse_item_info(xml: str) -> dict | None:
+    """Reads what the market page needs from Wowhead's item XML. None if the item isn't known.
+    Plain regular expressions on purpose: nothing in the response gets interpreted."""
+    if "<item " not in xml:
+        return None
+
+    def find(pattern: str):
+        m = re.search(pattern, xml, re.S)
+        return m.groups() if m else None
+
+    name = find(r"<name><!\[CDATA\[(.*?)\]\]></name>")
+    quality = find(r'<quality id="(\d+)"')
+    cls = find(r'<class id="(\d+)"><!\[CDATA\[(.*?)\]\]>')
+    sub = find(r'<subclass id="-?\d+"><!\[CDATA\[(.*?)\]\]>')
+    icon = find(r"<icon[^>]*>([^<]*)</icon>")
+    level = find(r"<level>(\d+)</level>")
+    sell = find(r'"sellprice":(\d+)')
+
+    def text(groups, i=0):
+        if not groups:
+            return None
+        s = clean_text(groups[i].strip(), 60)
+        return s if s and "|" not in s else None
+
+    icon_name = icon[0].strip().lower() if icon else ""
+    return {
+        "name": text(name),
+        "quality": min(int(quality[0]), 8) if quality else None,
+        "class_id": int(cls[0]) if cls else None,
+        "class_name": text(cls, 1),
+        "subclass_name": text(sub),
+        "icon": icon_name if ICON_RE.match(icon_name) else None,
+        "item_level": int(level[0]) if level else None,
+        "vendor_price": min(int(sell[0]), MAX_PRICE) if sell else None,
+    }
+
+
+def download_icon(icon: str) -> bool:
+    """Keeps a copy of an icon in ICON_DIR, so visitors never load it from elsewhere."""
+    path = os.path.join(ICON_DIR, icon + ".jpg")
+    if os.path.isfile(path):
+        return True
+    try:
+        data = _http_get(ICON_URL.format(icon=icon), 200_000)
+    except Exception:
+        return False
+    if not data.startswith(b"\xff\xd8"):  # not a JPEG
+        return False
+    os.makedirs(ICON_DIR, exist_ok=True)
+    tmp = f"{path}.{threading.get_ident()}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+    return True
+
+
+def fetch_item_info(limit: int = 50) -> int:
+    """Looks up items that have prices but no item info yet. Items Wowhead doesn't know are
+    tried again after a week. Returns how many were looked up."""
+    global _info_version
+    now = int(time.time())
+    with closing(connect()) as conn:
+        todo = [r[0] for r in conn.execute(
+            "SELECT DISTINCT p.item_id FROM prices p LEFT JOIN items i ON i.item_id = p.item_id "
+            "WHERE i.item_id IS NULL OR i.info_at IS NULL OR (i.info_ok = 0 AND i.info_at < ?) LIMIT ?",
+            (now - 7 * 86400, limit))]
+    for n, item_id in enumerate(todo):
+        if n:
+            time.sleep(ITEM_INFO_DELAY)
+        try:
+            xml = _http_get(ITEM_INFO_URL.format(id=item_id), 2_000_000).decode("utf-8", "replace")
+        except _Backoff:
+            raise
+        except Exception as e:
+            print(f"Item info for {item_id} failed: {e}", flush=True)
+            continue
+        info = parse_item_info(xml)
+        if info and info["icon"]:
+            download_icon(info["icon"])
+        now = int(time.time())
+        with _write_lock, closing(connect()) as conn, conn:
+            if not info:
+                conn.execute("INSERT INTO items (item_id, name, quality, updated_at, info_at, info_ok) "
+                             "VALUES (?, '', 1, ?, ?, 0) ON CONFLICT (item_id) DO UPDATE SET "
+                             "info_at = excluded.info_at, info_ok = 0", (item_id, now, now))
+                continue
+            # Names from players' scans win (they're in the players' language); Wowhead's
+            # fill in items nobody's scan has named.
+            conn.execute(
+                "INSERT INTO items (item_id, name, quality, updated_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (item_id) DO UPDATE SET name = CASE WHEN items.name = '' THEN excluded.name "
+                "ELSE items.name END", (item_id, info["name"] or "", info["quality"] or 1, now))
+            conn.execute(
+                "UPDATE items SET icon = ?, class_id = ?, class_name = ?, subclass_name = ?, item_level = ?, "
+                "vendor_price = ?, info_at = ?, info_ok = 1 WHERE item_id = ?",
+                (info["icon"], info["class_id"], info["class_name"], info["subclass_name"],
+                 info["item_level"], info["vendor_price"], now, item_id))
+    if todo:
+        _info_version += 1
+    return len(todo)
+
+
+def _item_info_loop() -> None:
+    time.sleep(10)
+    while True:
+        wait = 300
+        try:
+            if fetch_item_info():
+                wait = 1
+        except _Backoff as e:
+            print(f"Item info: Wowhead asked us to slow down ({e}); waiting 15 minutes", flush=True)
+            wait = 900
+        except Exception as e:
+            print(f"Item info failed: {e}", flush=True)
+        time.sleep(wait)
+
+
+if ITEM_INFO_URL:
+    threading.Thread(target=_item_info_loop, daemon=True, name="item-info").start()
+
+
+@app.get("/icons/{name}.jpg", include_in_schema=False)
+def item_icon(name: str):
+    if not ICON_RE.match(name):
+        raise HTTPException(status_code=404)
+    path = os.path.join(ICON_DIR, name + ".jpg")
+    if not os.path.isfile(path):
+        # Only icons the item lookups found are fetched, so this can't be used to fetch anything else.
+        with closing(connect()) as conn:
+            known = conn.execute("SELECT 1 FROM items WHERE icon = ? LIMIT 1", (name,)).fetchone()
+        with _icon_lock:
+            recently_failed = time.time() - _icon_failed.get(name, 0) < 3600
+        if not known or recently_failed or not ICON_URL or not download_icon(name):
+            with _icon_lock:
+                if known:
+                    _icon_failed[name] = time.time()
+            raise HTTPException(status_code=404)
+    return FileResponse(path, media_type="image/jpeg",
+                        headers={"Cache-Control": "public, max-age=2592000, immutable"})
+
+
+# --------------------------------------------------------------------------- market page
+
+MARKET_LIST = 8               # rows per list
+MIN_MARKET_PRICE = 100        # 1 silver: cheaper items are left out of most lists
+DEAL_SHARE = 0.7              # a "deal" is listed at 70% or less of its usual price
+_market_cache: dict = {}
+
+
+def _price(min_buyout, median):
+    return median if median is not None else min_buyout
+
+
+def _day_snapshot(conn, realm_key: str, day: int | None) -> dict:
+    if day is None:
+        return {}
+    return {r[0]: r[1:] for r in conn.execute(
+        "SELECT item_id, min_buyout, median_buyout, quantity FROM price_history WHERE realm_key = ? AND day = ?",
+        (realm_key, day))}
+
+
+def build_market(realm_key: str, cat: int | None) -> dict:
+    now = int(time.time())
+    with closing(connect()) as conn:
+        cur = {r[0]: r[1:] for r in conn.execute(
+            "SELECT item_id, min_buyout, median_buyout, quantity FROM prices WHERE realm_key = ? AND seen_at >= ?",
+            (realm_key, now - MAX_AGE_DAYS * 86400))}
+        days = conn.execute(
+            "SELECT day, items, listings, value FROM history_days WHERE realm_key = ? AND day >= ? ORDER BY day",
+            (realm_key, now // 86400 - HISTORY_DAYS)).fetchall()
+        newest_day = days[-1][0] if days else now // 86400
+
+        def ref(back: int):
+            return max((d[0] for d in days if d[0] <= newest_day - back), default=None)
+
+        refs = {"1d": ref(1), "7d": ref(7)}
+        then = {k: _day_snapshot(conn, realm_key, d) for k, d in refs.items()}
+        usual = {r[0]: (r[1], r[2]) for r in conn.execute(
+            "SELECT item_id, AVG(COALESCE(median_buyout, min_buyout)), COUNT(*) FROM price_history "
+            "WHERE realm_key = ? AND day > ? GROUP BY item_id", (realm_key, newest_day - 7))}
+        meta = {r[0]: r[1:] for r in conn.execute(
+            "SELECT item_id, name, quality, icon, class_id, class_name, vendor_price FROM items")}
+        scan = conn.execute("SELECT MAX(scanned_at), SUM(scanned_at >= ?) FROM scans WHERE realm_key = ?",
+                            (now - 86400, realm_key)).fetchone()
+
+    def in_cat(item_id: int) -> bool:
+        return cat is None or (item_id in meta and meta[item_id][3] == cat)
+
+    categories: dict[int, list] = {}
+    for item_id in cur:
+        m = meta.get(item_id)
+        if m and m[3] is not None:
+            categories.setdefault(m[3], [m[4] or f"Category {m[3]}", 0])[1] += 1
+
+    def card(item_id: int, **extra) -> dict:
+        m = meta.get(item_id) or ("", 1, None, None, None, None)
+        c = cur.get(item_id)
+        out = {"id": item_id, "name": m[0] or None, "quality": m[1], "icon": m[2],
+               "min": c[0] if c else None, "price": _price(c[0], c[1]) if c else None, "qty": c[2] if c else 0}
+        out.update(extra)
+        return out
+
+    def totals(snapshot: dict) -> dict:
+        rows = [v for k, v in snapshot.items() if in_cat(k)]
+        return {"items": len(rows), "listings": sum(r[2] for r in rows),
+                "value": sum(_price(r[0], r[1]) * r[2] for r in rows)}
+
+    periods = {}
+    for key, snap in then.items():
+        if refs[key] is None:
+            periods[key] = None
+            continue
+        movers, supply = [], []
+        for item_id in set(cur) | set(snap):
+            if not in_cat(item_id):
+                continue
+            c, t = cur.get(item_id), snap.get(item_id)
+            if c and t:
+                p_now, p_then = _price(c[0], c[1]), _price(t[0], t[1])
+                if c[2] >= 5 and t[2] >= 5 and min(p_now, p_then) >= MIN_MARKET_PRICE and p_now != p_then:
+                    movers.append(((p_now - p_then) / p_then, item_id, p_then))
+            q_now, q_then = (c[2] if c else 0), (t[2] if t else 0)
+            price = _price(*(c or t)[:2])
+            if q_then and max(q_now, q_then) >= 20 and price >= MIN_MARKET_PRICE and q_now != q_then:
+                supply.append(((q_now - q_then) / q_then, item_id, q_then, price))
+        movers.sort()
+        supply.sort(key=lambda s: (s[0], -s[2]))
+        periods[key] = {
+            "day": refs[key],
+            "totals": totals(snap),
+            "rising": [card(i, before=p, change=ch) for ch, i, p in reversed(movers[-MARKET_LIST:]) if ch > 0],
+            "falling": [card(i, before=p, change=ch) for ch, i, p in movers[:MARKET_LIST] if ch < 0],
+            "scarcer": [card(i, before_qty=q, change=ch, last_price=p) for ch, i, q, p in supply[:MARKET_LIST] if ch < 0],
+            "flooded": [card(i, before_qty=q, change=ch) for ch, i, q, p in reversed(supply[-MARKET_LIST:]) if ch > 0],
+        }
+
+    deals, vendor, markets = [], [], []
+    for item_id, (mn, md, qty) in cur.items():
+        if not in_cat(item_id):
+            continue
+        price = _price(mn, md)
+        avg, n = usual.get(item_id, (None, 0))
+        usual_price = round(avg) if avg and n >= 2 else price
+        if qty >= 2 and usual_price >= MIN_MARKET_PRICE and mn <= usual_price * DEAL_SHARE:
+            deals.append((usual_price - mn, item_id, usual_price))
+        sell = meta.get(item_id, (None,) * 6)[5]
+        if sell and mn < sell:
+            vendor.append((sell - mn, item_id, sell))
+        markets.append((price * qty, item_id))
+    deals.sort(reverse=True)
+    vendor.sort(reverse=True)
+    markets.sort(reverse=True)
+
+    lists = {
+        "deals": [card(i, usual=u, profit=p) for p, i, u in deals[:MARKET_LIST]],
+        "vendor": [card(i, vendor=v, profit=p) for p, i, v in vendor[:MARKET_LIST]],
+        "markets": [card(i, value=v) for v, i in markets[:MARKET_LIST]],
+    }
+
+    # 14 days of each listed item's price, for the small trend lines
+    shown = {r["id"] for rows in lists.values() for r in rows}
+    for p in periods.values():
+        if p:
+            shown |= {r["id"] for k in ("rising", "falling", "scarcer", "flooded") for r in p[k]}
+    first = newest_day - 13
+    trend: dict[int, list] = {i: [None] * 14 for i in shown}
+    if shown:
+        with closing(connect()) as conn:
+            marks = ",".join("?" * len(shown))
+            for item_id, day, mn, md in conn.execute(
+                f"SELECT item_id, day, min_buyout, median_buyout FROM price_history WHERE realm_key = ? "
+                f"AND day >= ? AND item_id IN ({marks})", (realm_key, first, *shown)):
+                trend[item_id][day - first] = _price(mn, md)
+
+    return {
+        "ruleset": realm_key,
+        "category": cat,
+        "newest_scan": scan[0],
+        "scans_24h": scan[1] or 0,
+        "newest_day": newest_day,
+        "history_days": len(days),
+        "totals": totals(cur),
+        "daily": [{"day": d, "items": i, "listings": l, "value": v} for d, i, l, v in days[-30:]] if cat is None else [],
+        "categories": sorted(({"id": k, "name": v[0], "items": v[1]} for k, v in categories.items()),
+                             key=lambda c: -c["items"]),
+        "periods": periods,
+        "trend_first_day": first,
+        "trends": {str(k): v for k, v in trend.items()},
+        **lists,
+    }
+
+
+@app.get("/api/market")
+def market(ruleset: str, cat: int | None = None):
+    """What's moving on one ruleset: price and supply changes, deals and vendor flips."""
+    if not RULESET_RE.match(ruleset):
+        raise HTTPException(status_code=400, detail="Unknown ruleset")
+    with closing(connect()) as conn:
+        version = conn.execute("SELECT COALESCE(MAX(id), 0) FROM scans").fetchone()[0]
+    key = (ruleset, cat, version, _info_version, int(time.time()) // 3600)
+    cached = _market_cache.get(key)
+    if cached is None:
+        cached = build_market(ruleset, cat)
+        if len(_market_cache) > 200:
+            _market_cache.clear()
+        _market_cache[key] = cached
+    return cached
+
+
+@app.get("/api/item")
+def item_detail(ruleset: str, id: int):
+    """One item on one ruleset: its info, current price and daily price history."""
+    now = int(time.time())
+    with closing(connect()) as conn:
+        m = conn.execute(
+            "SELECT name, quality, icon, class_name, subclass_name, item_level, vendor_price FROM items "
+            "WHERE item_id = ?", (id,)).fetchone()
+        p = conn.execute(
+            "SELECT min_buyout, median_buyout, max_buyout, quantity, seen_at FROM prices "
+            "WHERE realm_key = ? AND item_id = ? AND seen_at >= ?",
+            (ruleset, id, now - MAX_AGE_DAYS * 86400)).fetchone()
+        history = conn.execute(
+            "SELECT day, min_buyout, median_buyout, quantity FROM price_history "
+            "WHERE realm_key = ? AND item_id = ? AND day >= ? ORDER BY day",
+            (ruleset, id, now // 86400 - HISTORY_DAYS)).fetchall()
+    if not (m or p or history):
+        raise HTTPException(status_code=404, detail="Unknown item")
+    m = m or ("", 1, None, None, None, None, None)
+    return {
+        "id": id, "name": m[0] or None, "quality": m[1], "icon": m[2], "category": m[3],
+        "subcategory": m[4], "item_level": m[5], "vendor": m[6],
+        "current": {"min": p[0], "median": p[1], "max": p[2], "qty": p[3], "seen": p[4]} if p else None,
+        "history": [{"day": d, "min": mn, "median": md, "qty": q} for d, mn, md, q in history],
     }
 
 

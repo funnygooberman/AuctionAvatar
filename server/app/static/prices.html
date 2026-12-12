@@ -8,6 +8,7 @@
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/assets/items.css?v=1">
 <style>
   :root {
     --bg: #ffffff;
@@ -112,7 +113,10 @@
   tbody tr:hover td { background: color-mix(in srgb, var(--surface) 70%, transparent); }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   th.num button { flex-direction: row-reverse; }
-  .item-name { font-weight: 550; }
+  .item-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .item-name { font-weight: 550; font: inherit; font-weight: 550; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+  .item-name:hover { text-decoration: underline; }
+  tbody tr[data-id] { cursor: pointer; }
   .item-id { color: var(--muted); font-size: 12px; margin-left: 6px; font-variant-numeric: tabular-nums; }
   .unnamed { color: var(--muted); font-weight: 400; }
   .q0 { color: var(--q0); } .q1 { color: var(--q1); } .q2 { color: var(--q2); } .q3 { color: var(--q3); }
@@ -156,9 +160,9 @@
       Auction Avatar
     </a>
     <div class="nav-links">
+      <a href="/market">Market</a>
       <a href="/prices" aria-current="page">Prices</a>
       <a href="/#download">Download</a>
-      <a href="/#setup">Setup</a>
     </div>
   </div>
 </nav>
@@ -198,7 +202,7 @@
     </table>
   </div>
   <div class="more" id="more" hidden><button class="btn" type="button" id="more-btn">Show more</button></div>
-  <p class="note">Item names come from players' scans, so items from older scans may show only their ID until someone scans again. Median is weighted by quantity.</p>
+  <p class="note">Click an item for its price history. Median is weighted by quantity. Item icons and vendor prices come from Wowhead.</p>
 </main>
 
 <footer>
@@ -208,6 +212,7 @@
   </div>
 </footer>
 
+<script src="/assets/items.js?v=1"></script>
 <script>
   const PAGE = 50;
   const els = {
@@ -299,13 +304,17 @@
 
   function row(item) {
     const tr = el("tr");
+    tr.dataset.id = item.id;
+    tr.addEventListener("click", () => AA.openItem(state.ruleset, item.id));
     const nameTd = el("td");
-    if (item.name) {
-      nameTd.appendChild(el("span", "item-name q" + Math.min(7, Math.max(0, item.quality ?? 1)), item.name));
-    } else {
-      nameTd.appendChild(el("span", "item-name unnamed", "Unnamed item"));
-    }
-    nameTd.appendChild(el("span", "item-id", "#" + item.id));
+    const cell = el("div", "item-cell " + AA.qualityClass(item.quality));
+    const name = el("button", item.name ? "item-name " + AA.qualityClass(item.quality) : "item-name unnamed",
+                    item.name || "Unnamed item");
+    name.type = "button";
+    const label = el("span");
+    label.append(name, el("span", "item-id", "#" + item.id));
+    cell.append(AA.icon(item), label);
+    nameTd.appendChild(cell);
     const cells = [nameTd];
     for (const [value, cls] of [[item.min, "num"], [item.median, "num"], [item.max, "num hide-sm"]]) {
       const td = el("td", cls); td.appendChild(money(value)); cells.push(td);
