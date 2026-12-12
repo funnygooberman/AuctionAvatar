@@ -37,7 +37,8 @@ In game:
   and when it was scanned. The median is weighted by quantity, so one overpriced listing doesn't skew it.
   The scan time is when a player last scanned that item. It doesn't change when the app downloads
   prices, so players can tell when it's worth running their own scan. The Auction Avatar tab and
-  `/aav status` show the newest scan on your ruleset.
+  `/aav status` show the newest scan on your ruleset. Tooltips use the newest full scan only (the
+  downloaded one or your own, whichever is newer), so items that have sold out since don't show.
 - The Auction House gets an **Auction Avatar tab** next to Buy / Sell / Auctions, added the
   same way Auctionator adds its tabs. If Auctionator is installed, the tab goes in the same row
   as Auctionator's. Click **Full Scan** on that tab, or type `/aav scan`. Blizzard allows one full

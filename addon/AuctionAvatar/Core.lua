@@ -99,21 +99,33 @@ local function CountPrices()
   return n
 end
 
+-- The newest scan time in a price string, or 0.
+local function NewestIn(s)
+  local newest = 0
+  if type(s) == "string" then
+    for entry in s:gmatch("[^;]+") do
+      local ts = tonumber(entry:match("^%d+:%d+:%d+:(%d+)"))
+      if ts and ts > newest then newest = ts end
+    end
+  end
+  return newest
+end
+
 local function LoadPrices()
   local key = ns.RulesetKey()
   wipe(ns.prices)
   ns.newestScan = nil
 
-  -- 1) Prices downloaded from the server by the companion app.
+  -- Each full scan is a snapshot of the whole Auction House, so use whichever is newer:
+  -- the prices downloaded by the companion app, or this player's own last scan. Never
+  -- combine them, or items that have sold since the older one would still show.
   local server = AuctionAvatar_ServerData
-  if type(server) == "table" and type(server.realms) == "table" then
-    ns.MergePriceString(server.realms[key])
-  end
-
-  -- 2) This player's own most recent scan (may be newer than the server's copy).
+  local serverData = type(server) == "table" and type(server.realms) == "table" and server.realms[key] or nil
   local mine = AuctionAvatarDB.scans[key]
-  if mine then
+  if mine and type(mine.data) == "string" and (mine.scannedAt or 0) > NewestIn(serverData) then
     ns.MergePriceString(mine.data)
+  else
+    ns.MergePriceString(serverData)
   end
 end
 

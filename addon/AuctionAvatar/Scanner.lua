@@ -124,6 +124,7 @@ local function FinishScan(results, names)
   -- Tooltips only use your own faction's Auction House. A neutral scan is only shared.
   local mineForTooltips = (house == UnitFactionGroup("player"))
   if mineForTooltips then
+    wipe(ns.prices) -- a full scan replaces everything: items not in it have sold or expired
     for itemID, listings in pairs(results) do
       local low, qty, median, high = Summarize(listings)
       ns.prices[itemID] = { low, qty, now, median, high }
