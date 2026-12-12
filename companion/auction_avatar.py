@@ -60,6 +60,8 @@ MAC_APP = _find_mac_app()
 # The folder with config.json, state.json and the bundled addon: next to the exe, or next to the .app.
 BASE_DIR = os.path.dirname(MAC_APP) if MAC_APP else os.path.dirname(
     os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+# Files bundled inside the app (the window icon): PyInstaller unpacks them to sys._MEIPASS.
+RESOURCE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 STATE_PATH = os.path.join(BASE_DIR, "state.json")
 LOG_PATH = os.path.join(BASE_DIR, "AuctionAvatar.log")
@@ -1210,6 +1212,13 @@ def run_gui() -> bool:
     except tk.TclError as e:
         log(f"Couldn't open the window ({e}); running in the terminal instead.")
         return False
+    icon = os.path.join(RESOURCE_DIR, "icons", "window.png")
+    if os.path.exists(icon):
+        try:  # title bar and taskbar; the app file itself gets its icon from the build
+            root.icon_image = tk.PhotoImage(file=icon)  # kept on root, or Tk drops it
+            root.iconphoto(True, root.icon_image)
+        except tk.TclError:
+            pass
     AppWindow(root)
     root.mainloop()
     return True

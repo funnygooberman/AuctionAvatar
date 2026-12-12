@@ -43,7 +43,9 @@ jobs:
           python-version: "3.12"
       - run: pip install pyinstaller
       # --windowed: the app shows its own window, with no console behind it
-      - run: pyinstaller --onefile --windowed --name AuctionAvatar companion/auction_avatar.py
+      - run: >
+          pyinstaller --onefile --windowed --icon companion/icons/AuctionAvatar.ico
+          --add-data "companion/icons/window.png;icons" --name AuctionAvatar companion/auction_avatar.py
       - name: Check HTTPS and the window toolkit work in the packaged app
         shell: pwsh
         run: |
@@ -89,6 +91,7 @@ jobs:
       # --windowed builds AuctionAvatar.app; PyInstaller signs it ad hoc (Apple Silicon requires a signature).
       - run: >
           pyinstaller --windowed --target-arch ${{ matrix.arch }} --collect-data certifi
+          --icon companion/icons/AuctionAvatar.icns --add-data "companion/icons/window.png:icons"
           --osx-bundle-identifier com.auctionavatar.companion --name AuctionAvatar companion/auction_avatar.py
       - name: Check HTTPS and the window toolkit work in the packaged app
         run: |
