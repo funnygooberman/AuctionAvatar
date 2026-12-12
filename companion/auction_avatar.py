@@ -828,7 +828,9 @@ class Companion:
     # ---- download
     def download(self) -> None:
         self.ping()
-        since = self.state.get("version", 0) if os.path.exists(self.data_lua) else 0
+        # A new app version may write Data.lua differently, so it downloads everything once.
+        current = os.path.exists(self.data_lua) and self.state.get("data_app_version") == APP_VERSION
+        since = self.state.get("version", 0) if current else 0
         try:
             res = http_json(f"{self.server}/api/prices?since={since}")
         except Exception as e:
@@ -841,6 +843,7 @@ class Companion:
             return  # unchanged
         self.write_data_lua(res)
         self.state["version"] = res["version"]
+        self.state["data_app_version"] = APP_VERSION
         self.save_state()
         log(f"Downloaded prices for {len(res['realms'])} ruleset(s). /reload in game to load them.")
         status("prices", {"at": time.time(), "rulesets": len(res["realms"])})
