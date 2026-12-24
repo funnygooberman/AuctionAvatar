@@ -269,6 +269,14 @@ first time a downloaded Mac app opens, macOS runs it from a hidden read-only cop
 Translocation), where it can't find `config.json` or update itself. The app detects this, clears
 the download quarantine from its folder, and reopens itself from there.
 
+The Windows app is `AuctionAvatar.exe` plus a folder with its files (`app-<version>`). Up to v1.0.16
+it was a single exe that unpacked itself into a temp folder on every start, and Microsoft Defender
+flagged it as `Trojan:Win32/Cloxer` (a false positive). Players download
+`AuctionAvatar-Windows-folder.zip`. `AuctionAvatar-Windows.zip` is still a single exe, only because the
+updater in those versions can't install a folder: it updates them, then switches itself to the folder
+version. If Defender flags a release again, submit its exe as a software developer at
+https://www.microsoft.com/wdsi/filesubmission ("Incorrectly detected as malware").
+
 Mac apps from before the `.app` (v1.0.9 and older) can't install one by themselves. When they
 ask for an update, the server sends them a small script in place of the app, which downloads
 `AuctionAvatar.app` next to `config.json` and opens it.

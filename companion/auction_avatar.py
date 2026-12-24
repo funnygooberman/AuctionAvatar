@@ -77,6 +77,12 @@ FROZEN = getattr(sys, "frozen", False)  # running as the built app (not from sou
 # Which download this app updates from. The Intel Mac build reports x86_64 even under Rosetta.
 PLATFORM = {"win32": "windows", "darwin": "mac-intel" if platform.machine() == "x86_64" else "mac"}.get(sys.platform)
 EXE_NAME = "AuctionAvatar.exe" if sys.platform == "win32" else "AuctionAvatar"
+# The Windows app is AuctionAvatar.exe plus a folder with its files, named after the version
+# (app-1.0.17). Up to v1.0.16 it was a single exe that unpacked itself into a temp folder on every
+# start, which antivirus programs mistake for malware. A single-file build is still made, only so
+# those versions can update: it replaces itself with the folder build (see check_for_update).
+SINGLE_FILE = (FROZEN and sys.platform == "win32"
+               and os.path.dirname(os.path.realpath(RESOURCE_DIR)) != os.path.realpath(BASE_DIR))
 
 
 def make_ssl_context():
@@ -469,9 +475,18 @@ def extract_zip(zip_path: str, dest: str) -> None:
                 os.chmod(path, mode & 0o777)
 
 
+def app_folders(path: str) -> list[str]:
+    """The Windows app's file folders (app-<version>) in path. base_library.zip is in every one."""
+    return [name for name in os.listdir(path)
+            if name.startswith("app-") and os.path.isfile(os.path.join(path, name, "base_library.zip"))]
+
+
 def cleanup_after_update() -> None:
     """Removes leftovers from a previous update (the old app is kept until the new one starts)."""
-    for name in (EXE_NAME + ".old", ".update", ".update.zip", "AuctionAvatar.app.old"):
+    names = [EXE_NAME + ".old", ".update", ".update.zip", "AuctionAvatar.app.old"]
+    if FROZEN and sys.platform == "win32" and not SINGLE_FILE:
+        names += [name for name in app_folders(BASE_DIR) if name != os.path.basename(RESOURCE_DIR)]
+    for name in names:
         path = os.path.join(BASE_DIR, name)
         for _ in range(10):  # the old process may take a moment to exit
             try:
@@ -499,19 +514,25 @@ def check_for_update(server: str, manual: bool = False) -> None:
             log(f"Couldn't check for updates: {e}")
         return
     latest = parse_version(latest_tag)
-    if not latest or latest <= current:
+    # A single-file Windows app also "updates" to the folder build of its own version.
+    if not latest or latest < current or (latest == current and not SINGLE_FILE):
         if manual:
             log(f"You have the latest version ({APP_VERSION}).")
         return
 
-    log(f"Updating Auction Avatar from {APP_VERSION} to {latest_tag}...")
+    if latest == current:
+        log("Switching Auction Avatar to its new folder layout...")
+    else:
+        log(f"Updating Auction Avatar from {APP_VERSION} to {latest_tag}...")
     status("update_note", f"Updating to {latest_tag}...")
     zip_path = os.path.join(BASE_DIR, ".update.zip")
     work = os.path.join(BASE_DIR, ".update")
     try:
         # format=app: this app can install a Mac .app. Older Mac apps can't, and the server sends
         # them a script that does it instead (see the server's download_bundle).
-        url = f"{server}/download/{PLATFORM}?update=1" + ("&format=app" if MAC_APP else "")
+        # format=folder: this app can install the Windows folder build. Older ones get a single exe.
+        url = f"{server}/download/{PLATFORM}?update=1" + (
+            "&format=app" if MAC_APP else "&format=folder" if sys.platform == "win32" else "")
         req = urllib.request.Request(url, headers={"User-Agent": f"AuctionAvatar-Companion/{APP_VERSION}"})
         with urllib.request.urlopen(req, timeout=300, context=SSL_CONTEXT) as resp, open(zip_path, "wb") as f:
             shutil.copyfileobj(resp, f)
@@ -525,6 +546,8 @@ def check_for_update(server: str, manual: bool = False) -> None:
         root = next((d for d, dirs, files in os.walk(work) if wanted in (dirs if app_name else files)), None)
         if not root or not os.path.isdir(os.path.join(root, "addon", ADDON_NAME)):
             raise ValueError("the download doesn't look like an Auction Avatar bundle")
+        if latest == current and not app_folders(root):
+            raise ValueError("the server doesn't have the folder version yet")
 
         # The addon and readme first; the app last, so a failure leaves a working app behind.
         addon_dst = os.path.join(BASE_DIR, "addon", ADDON_NAME)
@@ -537,6 +560,8 @@ def check_for_update(server: str, manual: bool = False) -> None:
         if MAC_APP:
             relaunch = install_mac_app(os.path.join(root, app_name))
         else:
+            if sys.platform == "win32":
+                install_app_folder(root)  # before the exe, which needs it to start
             relaunch = install_exe(os.path.join(root, EXE_NAME))
     except Exception as e:
         log(f"Update failed: {e}. Trying again later.")
@@ -557,8 +582,17 @@ def check_for_update(server: str, manual: bool = False) -> None:
     relaunch()
 
 
+def install_app_folder(root: str) -> None:
+    """Puts the new version's files next to the current ones, which stay until the new app starts."""
+    for name in app_folders(root):
+        dst = os.path.join(BASE_DIR, name)
+        if os.path.isdir(dst):  # left by an update that failed halfway
+            shutil.rmtree(dst)
+        shutil.copytree(os.path.join(root, name), dst)
+
+
 def install_exe(new_exe: str):
-    """Puts a new single-file app in place of this one. Returns how to start it."""
+    """Puts a new exe in place of this one. Returns how to start it."""
     exe = os.path.join(BASE_DIR, EXE_NAME)
     old_exe = exe + ".old"
     if os.path.exists(old_exe):

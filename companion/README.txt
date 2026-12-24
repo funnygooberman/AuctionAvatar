@@ -5,6 +5,7 @@ For WoW: Forever only. It doesn't work with Classic, Classic Era, Anniversary or
 
 Windows
   1. Double-click AuctionAvatar.exe. A window opens; leave it open while you play.
+     Keep AuctionAvatar.exe in this folder: it needs the "app-..." folder next to it.
      If Windows SmartScreen stops it, click "More info", then "Run anyway".
   2. Start WoW (or restart it if it was already open).
 

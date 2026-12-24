@@ -105,6 +105,10 @@ BUNDLES = {
     "mac": "AuctionAvatar-macOS-arm64.zip",          # Apple Silicon
     "mac-intel": "AuctionAvatar-macOS-x86_64.zip",
 }
+# The Windows app as an exe plus a folder of files, which is what players download. The single-file
+# exe in BUNDLES["windows"] is only for apps up to v1.0.16, whose updater can only replace the exe;
+# it then switches itself to this one.
+WINDOWS_FOLDER_BUNDLE = "AuctionAvatar-Windows-folder.zip"
 
 app = FastAPI(title="Auction Avatar")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -381,11 +385,16 @@ fi
 def download_bundle(platform: str, request: Request, update: int = 0, fmt: str = Query("", alias="format")):
     """Serves the platform bundle with a ready-to-use config.json added inside it.
     ?update=1 is the companion updating itself; those aren't counted as website downloads.
-    Mac updates without ?format=app come from apps older than the .app; see mac_migration_script."""
+    Mac updates without ?format=app come from apps older than the .app; see mac_migration_script.
+    Windows updates without ?format=folder come from single-file apps; see WINDOWS_FOLDER_BUNDLE."""
     name = BUNDLES.get(platform)
     if not name:
         raise HTTPException(status_code=404, detail="Unknown platform")
     src = os.path.join(DOWNLOADS_DIR, name)
+    if platform == "windows" and (not update or fmt == "folder"):
+        folder_src = os.path.join(DOWNLOADS_DIR, WINDOWS_FOLDER_BUNDLE)
+        if os.path.isfile(folder_src):  # releases before v1.0.17 don't have it
+            src = folder_src
     if not os.path.isfile(src):
         raise HTTPException(status_code=404, detail="Not available yet")
 
@@ -393,7 +402,7 @@ def download_bundle(platform: str, request: Request, update: int = 0, fmt: str =
     config_bytes = json.dumps(config, indent=2).encode("utf-8")
     legacy = bool(update) and platform.startswith("mac") and fmt != "app"
     cache_key = (os.path.getmtime(src), config_bytes)
-    cached = _bundle_cache.get((platform, legacy))
+    cached = _bundle_cache.get((src, legacy, platform))
     if not cached or cached[0] != cache_key:
         buf = io.BytesIO()
         with zipfile.ZipFile(src) as zin, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
@@ -423,8 +432,8 @@ def download_bundle(platform: str, request: Request, update: int = 0, fmt: str =
             add(f"{root}/config.json", config_bytes, 0o644)
             if legacy and has_app:
                 add(f"{root}/AuctionAvatar", mac_migration_script(config["server_url"], platform), 0o755)
-        _bundle_cache[(platform, legacy)] = (cache_key, buf.getvalue())
-        cached = _bundle_cache[(platform, legacy)]
+        _bundle_cache[(src, legacy, platform)] = (cache_key, buf.getvalue())
+        cached = _bundle_cache[(src, legacy, platform)]
 
     if update:
         return Response(cached[1], media_type="application/zip",

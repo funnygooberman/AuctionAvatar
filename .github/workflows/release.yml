@@ -41,31 +41,52 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pyinstaller
-      # --windowed: the app shows its own window, with no console behind it
-      - run: >
-          pyinstaller --onefile --windowed --icon companion/icons/AuctionAvatar.ico
-          --add-data "companion/icons/*.png;icons" --name AuctionAvatar companion/auction_avatar.py
+      # Compiles PyInstaller's launcher here. The ready-made one is the same in every PyInstaller
+      # program, malware included, so antivirus programs hold it against all of them.
+      - name: Install PyInstaller
+        env:
+          PYINSTALLER_COMPILE_BOOTLOADER: "1"
+        run: pip install --no-binary pyinstaller pyinstaller==6.22.3
+      # --windowed: the app shows its own window, with no console behind it.
+      # The app is an exe plus a folder with its files. The single-file build is only for apps up to
+      # v1.0.16, which can't install a folder; it switches itself to the folder build.
+      - name: Build
+        shell: bash
+        run: |
+          case "$GITHUB_REF" in refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;; *) version=dev ;; esac
+          python companion/version_info.py "$version" version_info.txt
+          options=(--windowed --noupx --icon companion/icons/AuctionAvatar.ico
+            --add-data "companion/icons/*.png;icons" --version-file version_info.txt --name AuctionAvatar)
+          pyinstaller --onedir --contents-directory "app-$version" "${options[@]}" companion/auction_avatar.py
+          pyinstaller --onefile --distpath dist-single "${options[@]}" companion/auction_avatar.py
       - name: Check HTTPS and the window toolkit work in the packaged app
         shell: pwsh
         run: |
           # A windowed app has no console, so the self-test writes its result to a file.
-          $out = Join-Path $PWD "self-test.txt"
-          Start-Process dist/AuctionAvatar.exe -ArgumentList "--self-test", "`"$out`"" -Wait
-          Get-Content $out
-          if (-not (Select-String -Path $out -Pattern "^https: ok" -Quiet)) { exit 1 }
-          if (-not (Select-String -Path $out -Pattern "^tcl: \d" -Quiet)) { exit 1 }
+          foreach ($exe in "dist/AuctionAvatar/AuctionAvatar.exe", "dist-single/AuctionAvatar.exe") {
+            $out = Join-Path $PWD "self-test.txt"
+            Remove-Item $out -ErrorAction SilentlyContinue
+            Start-Process $exe -ArgumentList "--self-test", "`"$out`"" -Wait
+            Get-Content $out
+            if (-not (Select-String -Path $out -Pattern "^https: ok" -Quiet)) { exit 1 }
+            if (-not (Select-String -Path $out -Pattern "^tcl: \d" -Quiet)) { exit 1 }
+          }
       - name: Zip
         shell: pwsh
         run: |
-          New-Item -ItemType Directory pkg/AuctionAvatar/addon -Force | Out-Null
-          Copy-Item dist/AuctionAvatar.exe, companion/README.txt pkg/AuctionAvatar/
-          Copy-Item addon/AuctionAvatar pkg/AuctionAvatar/addon/ -Recurse
-          Compress-Archive -Path pkg/AuctionAvatar -DestinationPath AuctionAvatar-Windows.zip
+          foreach ($build in @("dist/AuctionAvatar/*", "AuctionAvatar-Windows-folder.zip"),
+                             @("dist-single/*", "AuctionAvatar-Windows.zip")) {
+            Remove-Item pkg -Recurse -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory pkg/AuctionAvatar/addon -Force | Out-Null
+            Copy-Item $build[0] pkg/AuctionAvatar/ -Recurse
+            Copy-Item companion/README.txt pkg/AuctionAvatar/
+            Copy-Item addon/AuctionAvatar pkg/AuctionAvatar/addon/ -Recurse
+            Compress-Archive -Path pkg/AuctionAvatar -DestinationPath $build[1]
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: AuctionAvatar-Windows.zip
+          path: AuctionAvatar-Windows*.zip
 
   macos:
     strategy:
